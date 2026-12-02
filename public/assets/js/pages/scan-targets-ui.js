@@ -7,6 +7,7 @@ import { downloadText, escapeHTML, formatNumber, plural } from '../utils.js';
 const PREVIEW_LIMIT = 14;
 
 const FORMAT_HINTS = {
+  'hosts-ips': 'Each hostname is written on its own line, followed by its IP addresses on separate lines.',
   nessus: 'One target per line. Each hostname is paired with an address as hostname[ip], so Nessus scans the address and keeps the name as the target label.',
   hostnames: 'One hostname per line. Nessus resolves each name when the scan starts, so DNS must be reachable from the scanner.',
   addresses: 'One IP address per line. Use this for address-only coverage when DNS resolution is unreliable or out of scope.',
@@ -64,11 +65,12 @@ export function openScanTargetsModal(workspace, model, options = {}) {
       </fieldset>
       <label class="field span-2"><span>Output format</span>
         <select class="select" id="scan-format">
+          <option value="hosts-ips">Hostnames + IPs — separate lines</option>
           <option value="nessus">Nessus pairs — hostname[ip]</option>
           <option value="hostnames">Hostnames only</option>
           <option value="addresses">IP addresses only</option>
         </select>
-        <small id="scan-format-hint">${FORMAT_HINTS.nessus}</small>
+        <small id="scan-format-hint">${FORMAT_HINTS['hosts-ips']}</small>
       </label>
       <label class="field span-2"><span>Only include addresses in subnet</span>
         <input id="scan-subnet" type="text" value="${escapeHTML(initialFilter)}" placeholder="192.236.0.0/16 or 192.236" autocomplete="off" spellcheck="false">
@@ -122,7 +124,7 @@ export function openScanTargetsModal(workspace, model, options = {}) {
   }
 
   function refresh() {
-    formatHint.textContent = FORMAT_HINTS[formatSelect.value] || FORMAT_HINTS.nessus;
+    formatHint.textContent = FORMAT_HINTS[formatSelect.value] || FORMAT_HINTS['hosts-ips'];
     const filter = parseAddressFilter(subnetInput.value);
     subnetHint.classList.toggle('text-danger', Boolean(filter.error));
     if (filter.error) {

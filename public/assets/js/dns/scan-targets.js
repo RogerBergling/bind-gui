@@ -21,7 +21,7 @@ const REFERENCED_NAME_FIELDS = new Map([
   ['RT', 'target'],
 ]);
 
-const FORMATS = new Set(['nessus', 'hostnames', 'addresses']);
+const FORMATS = new Set(['hosts-ips', 'nessus', 'hostnames', 'addresses']);
 
 function cleanHostname(value) {
   const name = stripTrailingDot(String(value ?? '').trim()).toLowerCase();
@@ -312,9 +312,23 @@ export function collectScanTargets(model, options = {}) {
 }
 
 function targetLines(collected, options = {}) {
-  const format = FORMATS.has(options.format) ? options.format : 'nessus';
+  const format = FORMATS.has(options.format) ? options.format : 'hosts-ips';
   if (format === 'hostnames') return collected.hostnames.slice();
   if (format === 'addresses') return collected.addresses.slice();
+  if (format === 'hosts-ips') {
+    const addressesByHostname = new Map();
+    for (const pair of collected.pairs) {
+      if (!addressesByHostname.has(pair.hostname)) addressesByHostname.set(pair.hostname, []);
+      addressesByHostname.get(pair.hostname).push(pair.address);
+    }
+    const lines = [];
+    for (const hostname of collected.hostnames) {
+      lines.push(hostname);
+      for (const address of addressesByHostname.get(hostname) || []) lines.push(address);
+    }
+    for (const address of collected.standaloneAddresses) lines.push(address);
+    return lines;
+  }
   const lines = [];
   for (const pair of collected.pairs) lines.push(`${pair.hostname}[${pair.address}]`);
   for (const hostname of collected.hostnamesWithoutAddresses) lines.push(hostname);

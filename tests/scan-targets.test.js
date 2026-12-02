@@ -71,16 +71,37 @@ test('collects A and AAAA owners and addresses, skipping wildcards by default', 
   assert.ok(!collected.hostnames.includes('outside.example.net'));
 });
 
-test('builds a Nessus target list with hostname[ip] pairs and standalone addresses', () => {
+test('writes hostnames and their IP addresses on separate lines by default', () => {
   const result = buildScanTargets(model);
+  assert.deepEqual(result.lines, [
+    'api.other.test',
+    '198.51.100.10',
+    '2001:db8::10',
+    'mail.example.com',
+    '192.0.2.25',
+    'ns1.example.com',
+    '192.0.2.53',
+    'ns1.other.test',
+    '198.51.100.53',
+    'www.example.com',
+    '192.0.2.80',
+    '2001:db8::80',
+    '192.0.2.99',
+  ]);
+  assert.ok(!result.lines.some((line) => line.includes('*.wild')));
+  assert.ok(!result.lines.includes('alias.example.com'));
+  assert.ok(result.text.endsWith('\n'));
+  assert.equal(result.counts.lines, result.lines.length);
+});
+
+test('builds a Nessus target list with hostname[ip] pairs when requested', () => {
+  const result = buildScanTargets(model, { format: 'nessus' });
   assert.ok(result.lines.includes('www.example.com[192.0.2.80]'));
   assert.ok(result.lines.includes('www.example.com[2001:db8::80]'));
   assert.ok(result.lines.includes('api.other.test[198.51.100.10]'));
   assert.ok(result.lines.includes('192.0.2.99'));
   assert.ok(!result.lines.some((line) => line.includes('*.wild')));
   assert.ok(!result.lines.some((line) => line.includes('alias.example.com')));
-  assert.ok(result.text.endsWith('\n'));
-  assert.equal(result.counts.lines, result.lines.length);
 });
 
 test('can limit the export to selected zones', () => {
@@ -88,14 +109,21 @@ test('can limit the export to selected zones', () => {
   assert.equal(result.counts.zones, 1);
   assert.deepEqual(result.collected.hostnames, ['api.other.test', 'ns1.other.test']);
   assert.ok(!result.lines.some((line) => line.includes('192.0.2.80')));
-  assert.ok(result.lines.includes('api.other.test[198.51.100.10]'));
+  assert.deepEqual(result.lines, [
+    'api.other.test',
+    '198.51.100.10',
+    '2001:db8::10',
+    'ns1.other.test',
+    '198.51.100.53',
+  ]);
 });
 
 test('can include referenced hostnames from CNAME and MX records', () => {
   const result = buildScanTargets(model, { includeReferenced: true });
   assert.ok(result.lines.includes('alias.example.com'));
   assert.ok(result.lines.includes('mail.example.net'));
-  assert.ok(result.lines.includes('www.example.com[192.0.2.80]'));
+  assert.ok(result.lines.includes('www.example.com'));
+  assert.ok(result.lines.includes('192.0.2.80'));
 });
 
 test('supports hostnames-only and addresses-only formats', () => {
@@ -119,8 +147,10 @@ test('supports hostnames-only and addresses-only formats', () => {
 
 test('can include wildcard names and out-of-zone records on request', () => {
   const result = buildScanTargets(model, { includeWildcards: true, includeOutOfZone: true });
-  assert.ok(result.lines.includes('*.wild.example.com[192.0.2.99]'));
-  assert.ok(result.lines.includes('outside.example.net[203.0.113.5]'));
+  assert.ok(result.lines.includes('*.wild.example.com'));
+  assert.ok(result.lines.includes('192.0.2.99'));
+  assert.ok(result.lines.includes('outside.example.net'));
+  assert.ok(result.lines.includes('203.0.113.5'));
   assert.equal(result.counts.lines, result.lines.length);
 });
 
@@ -153,10 +183,13 @@ test('filters exports to addresses inside the configured subnet', () => {
   const filter = parseAddressFilter('192.236');
   const result = buildScanTargets(subnetModel, { addressFilters: filter.filters });
   assert.deepEqual(result.lines, [
-    'intra.corp.example[192.236.10.20]',
-    'intra.corp.example[192.236.11.20]',
-    'mixed.corp.example[192.236.12.10]',
-    'ns1.corp.example[192.236.0.53]',
+    'intra.corp.example',
+    '192.236.10.20',
+    '192.236.11.20',
+    'mixed.corp.example',
+    '192.236.12.10',
+    'ns1.corp.example',
+    '192.236.0.53',
   ]);
   assert.ok(!result.lines.some((line) => line.includes('203.0.113')));
   assert.ok(!result.lines.some((line) => line.includes('2001:db8')));
@@ -166,7 +199,7 @@ test('filters exports to addresses inside the configured subnet', () => {
 test('subnet filters keep only in-range addresses on mixed hostnames', () => {
   const filter = parseAddressFilter('192.236.10.0/24');
   const result = buildScanTargets(subnetModel, { addressFilters: filter.filters });
-  assert.deepEqual(result.lines, ['intra.corp.example[192.236.10.20]']);
+  assert.deepEqual(result.lines, ['intra.corp.example', '192.236.10.20']);
 });
 
 test('subnet filters omit referenced hostnames without an in-range address', () => {
@@ -174,18 +207,23 @@ test('subnet filters omit referenced hostnames without an in-range address', () 
   const result = buildScanTargets(subnetModel, { addressFilters: filter.filters, includeReferenced: true });
   assert.ok(!result.lines.includes('alias.corp.example'));
   assert.deepEqual(result.lines, [
-    'intra.corp.example[192.236.10.20]',
-    'intra.corp.example[192.236.11.20]',
-    'mixed.corp.example[192.236.12.10]',
-    'ns1.corp.example[192.236.0.53]',
+    'intra.corp.example',
+    '192.236.10.20',
+    '192.236.11.20',
+    'mixed.corp.example',
+    '192.236.12.10',
+    'ns1.corp.example',
+    '192.236.0.53',
   ]);
 });
 
 test('subnet filters can combine IPv4 and IPv6 ranges', () => {
   const filter = parseAddressFilter('192.236, 2001:db8::/32');
   const result = buildScanTargets(subnetModel, { addressFilters: filter.filters });
-  assert.ok(result.lines.includes('intra.corp.example[192.236.10.20]'));
-  assert.ok(result.lines.includes('v6.corp.example[2001:db8::20]'));
+  assert.ok(result.lines.includes('intra.corp.example'));
+  assert.ok(result.lines.includes('192.236.10.20'));
+  assert.ok(result.lines.includes('v6.corp.example'));
+  assert.ok(result.lines.includes('2001:db8::20'));
   assert.ok(!result.lines.some((line) => line.includes('203.0.113')));
 });
 

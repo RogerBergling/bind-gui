@@ -1,6 +1,6 @@
 # BIND Workbench
 
-**Project facts (2026-12-02):** version **1.1.5** · browser SPA + Python 3 standard-library server · Docker/GHCR · tests: `scripts/verify.py`, `scripts/smoke.py`, `node --test` · MIT licensed.
+**Project facts (2026-12-02):** version **1.1.6** · browser SPA + Python 3 standard-library server · Docker/GHCR · tests: `scripts/verify.py`, `scripts/smoke.py`, `node --test` · MIT licensed.
 
 **A local-first BIND DNS configuration studio: import, explain, analyze, compare, validate, verify and safely export `named.conf` and zone files — without uploading the configuration anywhere.**
 
@@ -215,7 +215,7 @@ The score is a review aid, not a certification. The **Best practices** tab is a 
 - Searchable record table with owner, TTL, class, type, canonical RDATA and an exact source-line link.
 - SOA timer summary, apex NS list, DNSSEC inventory and denial-of-existence state.
 - Copy-ready `named-checkzone` command and a direct link to live verification.
-- **Nessus scan targets** export: download hostnames and A/AAAA addresses for all domains or selected zones. Choose `hostname[ip]` pairs for Nessus, plain hostnames, or plain IP addresses. A subnet filter (`192.236.0.0/16`, `192.236`, `192.236.*` or an exact IP) keeps external addresses out of the list. Referenced MX/NS/SRV/PTR names and wildcards are optional.
+- **Nessus scan targets** export: download hostnames and A/AAAA addresses for all domains or selected zones. By default each hostname is written on its own line followed by its IP addresses on separate lines; `hostname[ip]` pairs, plain hostnames, and plain IP addresses are also available. A subnet filter (`192.236.0.0/16`, `192.236`, `192.236.*` or an exact IP) keeps external addresses out of the list. Referenced MX/NS/SRV/PTR names and wildcards are optional.
 - Standalone zone files are parsed with an inferred origin; parent and child zones imported together enable cross-zone checks.
 
 ### Compare: line and semantic diffs
@@ -273,7 +273,7 @@ The export bundle is built in the browser and downloaded as a ZIP:
 
 The ZIP can be re-imported. Source paths, hashes and the workspace manifest make the bundle reviewable. There is no automatic deployment, SSH, `rndc` call or write to a server.
 
-For vulnerability scanning, **Nessus targets** is a separate plain-text export built from A/AAAA records. It can cover the whole workspace or selected domains and writes one target per line, either `hostname[ip]`, hostnames only, or IP addresses only. Use the subnet field to export only addresses you own — for example `192.236` or `192.236.0.0/16`. Hostnames with no address inside the filter are omitted, so external addresses never enter the target file.
+For vulnerability scanning, **Nessus targets** is a separate plain-text export built from A/AAAA records. It can cover the whole workspace or selected domains. By default it writes each hostname on one line followed by its IP addresses on separate lines; it can also write `hostname[ip]` pairs, hostnames only, or IP addresses only. Use the subnet field to export only addresses you own — for example `192.236` or `192.236.0.0/16`. Hostnames with no address inside the filter are omitted, so external addresses never enter the target file.
 
 ### Learn: deep explanations, not tooltips
 
