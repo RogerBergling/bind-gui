@@ -346,7 +346,8 @@ export function wireImportControls(root, options = {}) {
     fileInput.type = 'file';
     fileInput.id = 'import-file-input';
     fileInput.multiple = true;
-    fileInput.accept = '.conf,.cfg,.zone,.db,.rev,.hosts,.signed,.nzf,.txt,.json,.zip,.key,.private';
+    /* Do not filter by extension: BIND zone files are often named db.example.com
+       or 0.0.10.in-addr.arpa. Binary files are detected and skipped after reading. */
     fileInput.hidden = true;
     fileInput.addEventListener('change', async () => {
       const files = Array.from(fileInput.files || []);

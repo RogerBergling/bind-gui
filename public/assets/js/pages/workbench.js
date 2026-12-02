@@ -18,6 +18,7 @@ import { icon, openModal, pill, toast, confirmDialog, wireCopyButtons } from '..
 import { formatTTL } from '../dns/syntax.js';
 import { escapeHTML, formatBytes, formatNumber, lineCount, shellQuote } from '../utils.js';
 import { wireImportControls } from './import-ui.js';
+import { openScanTargetsModal } from './scan-targets-ui.js';
 
 export async function renderWorkbench(view, param, query) {
   let workspace = getCurrentWorkspace();
@@ -344,6 +345,7 @@ export async function renderWorkbench(view, param, query) {
         </div>
         <div class="zone-actions">
           ${zone.filePath ? `<button class="btn btn-sm btn-ghost" type="button" data-goto-file="${escapeHTML(zone.filePath)}" data-goto-line="1">${icon('code', 14)} Open file</button>` : ''}
+          ${zone.parsed ? `<button class="btn btn-sm btn-ghost" type="button" data-scan-targets-zone="${index}">${icon('download', 14)} Scan targets</button>` : ''}
           <a class="btn btn-sm" href="#/live?tab=verify&zone=${encodeURIComponent(zone.name)}">${icon('globe', 14)} Verify live</a>
           ${zone.filePath ? `<button class="btn btn-sm btn-ghost" type="button" data-copy="${escapeHTML(`named-checkzone ${shellQuote(zone.name)} ${shellQuote(zone.filePath)}`)}">${icon('terminal', 14)} named-checkzone</button>` : ''}
         </div>
@@ -452,6 +454,7 @@ export async function renderWorkbench(view, param, query) {
       <div class="page-actions">
         <button class="btn btn-primary" type="button" data-import-files>${icon('upload', 16)} Import</button>
         <button class="btn" type="button" data-export-bundle>${icon('package', 16)} Export bundle</button>
+        <button class="btn" type="button" data-scan-targets>${icon('download', 16)} Nessus targets</button>
         <button class="btn btn-ghost" type="button" data-save-snapshot>${icon('save', 16)} Save snapshot</button>
         <a class="btn btn-ghost" href="#/analyze">${icon('shield', 16)} Analyze</a>
       </div>
@@ -553,6 +556,12 @@ export async function renderWorkbench(view, param, query) {
     view.querySelector('[data-add-file]')?.addEventListener('click', showAddFile);
     view.querySelector('[data-save-snapshot]')?.addEventListener('click', () => snapshot('Manual save', 'save'));
     view.querySelector('[data-export-bundle]')?.addEventListener('click', openExportModal);
+    view.querySelector('[data-scan-targets]')?.addEventListener('click', () => openScanTargetsModal(workspace, model));
+    view.querySelectorAll('[data-scan-targets-zone]').forEach((button) => {
+      button.addEventListener('click', () => {
+        openScanTargetsModal(workspace, model, { zoneIndexes: [Number(button.dataset.scanTargetsZone)] });
+      });
+    });
     view.querySelector('[data-file-download]')?.addEventListener('click', () => {
       const file = activeFile();
       if (file) downloadWorkspaceFile(file);

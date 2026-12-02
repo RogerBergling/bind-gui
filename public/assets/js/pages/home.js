@@ -97,7 +97,7 @@ export async function renderHome(view) {
     ['workbench', 'code', 'Multi-file workbench', 'named.conf includes, zone files, views, keys and journals. Edit, navigate and learn every directive in context.'],
     ['compare', 'diff', 'Line and semantic diff', 'Compare two files, or a saved snapshot with the current workspace. See record-level changes, TTLs and serials.'],
     ['live', 'globe', 'Live DNS and DNSSEC', 'Query Cloudflare, Google or your own DoH JSON resolver, verify expected records, walk the DS/DNSKEY chain and generate dig commands.'],
-    ['zones', 'database', 'Zone explorer', 'Browse every record, inspect SOA/NS, find CNAME and glue mistakes, and verify forward/reverse consistency.'],
+    ['zones', 'database', 'Zone explorer', 'Browse every record, inspect SOA/NS, find CNAME and glue mistakes, verify forward/reverse consistency and export Nessus target lists.'],
     ['learn', 'book', 'Learn the why', 'Long-form guides, a directive and record encyclopedia, and an 80-term glossary — linked from every finding.'],
   ];
 
@@ -158,7 +158,7 @@ export async function renderHome(view) {
           <button class="btn" type="button" data-import-folder>${icon('folder', 16)} Choose folder</button>
           <a class="btn btn-ghost" href="#/compare">${icon('diff', 16)} Compare two files</a>
         </div>
-        <p class="muted-note">${icon('info', 14)} Supported: named.conf, includes, zone files, TSIG files (as text), ZIP bundles and BIND Workbench workspace JSON.</p>
+        <p class="muted-note">${icon('info', 14)} Select several files at once, or drop a folder. Supported: named.conf, includes, zone files, TSIG files (as text), ZIP bundles and BIND Workbench workspace JSON.</p>
       </div>
       <div class="dropzone" data-dropzone tabindex="0" role="button" aria-label="Drop BIND configuration files here">
         <div class="dropzone-icon">${icon('upload', 24)}</div>

@@ -1,6 +1,6 @@
 # BIND Workbench
 
-**Project facts (2026-11-25):** version **1.1.4** · browser SPA + Python 3 standard-library server · Docker/GHCR · tests: `scripts/verify.py`, `scripts/smoke.py`, `node --test` · MIT licensed.
+**Project facts (2026-12-02):** version **1.1.5** · browser SPA + Python 3 standard-library server · Docker/GHCR · tests: `scripts/verify.py`, `scripts/smoke.py`, `node --test` · MIT licensed.
 
 **A local-first BIND DNS configuration studio: import, explain, analyze, compare, validate, verify and safely export `named.conf` and zone files — without uploading the configuration anywhere.**
 
@@ -131,14 +131,15 @@ applied before first paint, so there is no theme flash.
 
 ### First five minutes
 
-1. Open **Home** and choose **Import files**, **Import folder**, or drop a folder/ZIP.
+1. Open **Home** and choose **Import files** (select one or more), **Import folder**, or drop a folder/ZIP.
 2. Open **Workbench** to inspect the file tree, includes, structure and source.
 3. Open **Zones** to browse every record, SOA/NS and DNSSEC state.
 4. Open **Analyze** for explainable errors, warnings, best practices and a pass/review/fail checklist.
 5. Open **Compare** to compare two files, or a saved snapshot with the current workspace.
 6. Enable **Live DNS** only when you want public DNS checks. Optionally add your own HTTPS DoH JSON resolver, then verify records or walk the DNSSEC chain.
 7. Use **Export bundle** to download the multi-file ZIP with a manifest, `validate.sh`, `VALIDATE.md` and `VERIFY.md`.
-8. Save snapshots from the Workbench; review, compare and restore them in **History**.
+8. In **Zones** or the Workbench zones tab, use **Nessus targets** to download hostnames and IP addresses for every domain or only selected zones.
+9. Save snapshots from the Workbench; review, compare and restore them in **History**.
 
 Everything except the explicit DoH queries runs locally in the browser.
 
@@ -186,7 +187,7 @@ All screenshots use the included anonymised examples and the real UI. The live s
 
 ### Import: multi-file workspaces, not one blob
 
-- Import individual files, a whole folder, a ZIP bundle or a BIND Workbench workspace JSON.
+- Import individual files, several files in one selection, a whole folder, a ZIP bundle or a BIND Workbench workspace JSON.
 - Folder import preserves relative paths, so includes and zone files resolve the way they do on disk.
 - The workspace keeps `named.conf`, includes, zone files, TSIG key declarations, views, ACLs and logging blocks together.
 - Absolute paths such as `/etc/bind/named.conf.options` are resolved against the imported tree; unresolved files are reported, never silently guessed.
@@ -214,6 +215,7 @@ The score is a review aid, not a certification. The **Best practices** tab is a 
 - Searchable record table with owner, TTL, class, type, canonical RDATA and an exact source-line link.
 - SOA timer summary, apex NS list, DNSSEC inventory and denial-of-existence state.
 - Copy-ready `named-checkzone` command and a direct link to live verification.
+- **Nessus scan targets** export: download hostnames and A/AAAA addresses for all domains or selected zones. Choose `hostname[ip]` pairs for Nessus, plain hostnames, or plain IP addresses. A subnet filter (`192.236.0.0/16`, `192.236`, `192.236.*` or an exact IP) keeps external addresses out of the list. Referenced MX/NS/SRV/PTR names and wildcards are optional.
 - Standalone zone files are parsed with an inferred origin; parent and child zones imported together enable cross-zone checks.
 
 ### Compare: line and semantic diffs
@@ -270,6 +272,8 @@ The export bundle is built in the browser and downloaded as a ZIP:
 - `bind-workbench-workspace.json` — optional re-import snapshot. It may contain TSIG secrets found in the source files.
 
 The ZIP can be re-imported. Source paths, hashes and the workspace manifest make the bundle reviewable. There is no automatic deployment, SSH, `rndc` call or write to a server.
+
+For vulnerability scanning, **Nessus targets** is a separate plain-text export built from A/AAAA records. It can cover the whole workspace or selected domains and writes one target per line, either `hostname[ip]`, hostnames only, or IP addresses only. Use the subnet field to export only addresses you own — for example `192.236` or `192.236.0.0/16`. Hostnames with no address inside the filter are omitted, so external addresses never enter the target file.
 
 ### Learn: deep explanations, not tooltips
 
@@ -481,6 +485,7 @@ public/
       zip.js                   # minimal ZIP reader/writer
       import.js                # file/folder/ZIP/workspace import
       export.js                # multi-file bundle, manifest, validation scripts
+      scan-targets.js          # hostname/IP extraction for Nessus target lists
     data/
       samples.js               # anonymised example workspaces
       directives.js            # named.conf encyclopedia

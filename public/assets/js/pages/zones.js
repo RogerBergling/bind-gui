@@ -9,6 +9,7 @@ import { icon, pill, wireCopyButtons } from '../ui.js';
 import { formatTTL } from '../dns/syntax.js';
 import { escapeHTML, formatNumber, shellQuote } from '../utils.js';
 import { wireImportControls } from './import-ui.js';
+import { openScanTargetsModal } from './scan-targets-ui.js';
 
 export async function renderZones(view, param, query) {
   const workspace = getCurrentWorkspace();
@@ -29,7 +30,7 @@ export async function renderZones(view, param, query) {
 
   view.innerHTML = `<div class="page-head">
     <div class="page-head-copy"><span class="eyebrow">Zones · ${escapeHTML(workspace.name)}</span><h1>Every record, in context</h1><p class="page-lede">Browse parsed master files, inspect SOA and NS data, filter records and follow a line back to the source. DNSSEC state is computed from the keys, signatures and denial records actually present.</p><div class="meta-strip">${pill(`${zones.length} zones`, 'accent', 'database')}${pill(`${formatNumber(records)} records`, 'neutral', 'list')}${pill(`${signed} signed`, signed ? 'ok' : 'neutral', 'shield')}${pill(`${withFile} files resolved`, withFile === zones.length ? 'ok' : 'warn', 'file')}</div></div>
-    <div class="page-actions"><a class="btn" href="#/workbench">${icon('code', 16)} Workbench</a><a class="btn" href="#/analyze">${icon('shield', 16)} Analyze</a><a class="btn btn-primary" href="#/live?tab=verify">${icon('globe', 16)} Verify live</a></div>
+    <div class="page-actions"><a class="btn" href="#/workbench">${icon('code', 16)} Workbench</a><a class="btn" href="#/analyze">${icon('shield', 16)} Analyze</a><button class="btn" type="button" data-scan-targets>${icon('download', 16)} Nessus targets</button><a class="btn btn-primary" href="#/live?tab=verify">${icon('globe', 16)} Verify live</a></div>
   </div>
 
   ${zones.length ? `<div class="zone-nav">${zones.map((zone, index) => `<a class="zone-nav-item ${selectedZone === zone.name ? 'active' : ''}" href="#/zones?zone=${encodeURIComponent(zone.name)}"><span>${escapeHTML(zone.name)}</span><small>${zone.parsed?.records?.length || 0} records${zone.view ? ` · ${escapeHTML(zone.view)}` : ''}</small></a>`).join('')}</div>` : ''}
@@ -48,6 +49,12 @@ export async function renderZones(view, param, query) {
 
   wireCopyButtons(view);
   wireZoneInteractions(view, zones);
+  view.querySelector('[data-scan-targets]')?.addEventListener('click', () => openScanTargetsModal(workspace, model));
+  view.querySelectorAll('[data-scan-targets-zone]').forEach((button) => {
+    button.addEventListener('click', () => {
+      openScanTargetsModal(workspace, model, { zoneIndexes: [Number(button.dataset.scanTargetsZone)] });
+    });
+  });
   return null;
 }
 
@@ -88,6 +95,7 @@ function renderZone(zone, index, selectedZone, analysis) {
       ${findings.length ? `<div class="zone-findings">${findings.slice(0, 10).map((finding) => `<div class="zone-finding ${finding.severity}"><span class="sev-dot ${finding.severity}"></span><div><strong>${escapeHTML(finding.title)}</strong><span>${escapeHTML(finding.message)}</span></div>${finding.file ? `<button class="button-like" type="button" data-goto-file="${escapeHTML(finding.file)}" data-goto-line="${finding.line || 1}">line ${finding.line || 1}</button>` : ''}</div>`).join('')}</div>` : `<div class="zone-ok">${icon('check', 15)} No analyzer findings for this zone.</div>`}
       <div class="zone-actions zone-actions-bottom">
         ${zone.filePath ? `<button class="btn btn-sm btn-ghost" type="button" data-goto-file="${escapeHTML(zone.filePath)}" data-goto-line="1">${icon('code', 14)} Open source</button>` : ''}
+        ${zone.parsed ? `<button class="btn btn-sm btn-ghost" type="button" data-scan-targets-zone="${index}">${icon('download', 14)} Scan targets</button>` : ''}
         <a class="btn btn-sm" href="#/live?tab=verify&zone=${encodeURIComponent(zone.name)}">${icon('globe', 14)} Verify live</a>
         ${zone.filePath ? `<button class="btn btn-sm btn-ghost" type="button" data-copy="${escapeHTML(`named-checkzone ${shellQuote(zone.name)} ${shellQuote(zone.filePath)}`)}">${icon('terminal', 14)} named-checkzone</button>` : ''}
       </div>
