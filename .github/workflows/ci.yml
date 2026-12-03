@@ -35,7 +35,10 @@ jobs:
         run: python3 scripts/verify.py
 
       - name: Compile Python entry points
-        run: python3 -m py_compile start.py scripts/verify.py scripts/smoke.py
+        run: python3 -m py_compile start.py scripts/verify.py scripts/smoke.py tests/reachability_test.py
+
+      - name: Test optional server-side reachability checks
+        run: python3 tests/reachability_test.py
 
       - name: Smoke test the hardened static launcher
         run: python3 scripts/smoke.py

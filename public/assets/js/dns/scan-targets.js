@@ -311,29 +311,38 @@ export function collectScanTargets(model, options = {}) {
   };
 }
 
-function targetLines(collected, options = {}) {
+export function entryToLine(entry) {
+  if (entry.kind === 'pair') return `${entry.host}[${entry.ip}]`;
+  if (entry.kind === 'ip') return entry.ip;
+  return entry.host;
+}
+
+export function targetEntries(collected, options = {}) {
   const format = FORMATS.has(options.format) ? options.format : 'hosts-ips';
-  if (format === 'hostnames') return collected.hostnames.slice();
-  if (format === 'addresses') return collected.addresses.slice();
-  if (format === 'hosts-ips') {
-    const addressesByHostname = new Map();
-    for (const pair of collected.pairs) {
-      if (!addressesByHostname.has(pair.hostname)) addressesByHostname.set(pair.hostname, []);
-      addressesByHostname.get(pair.hostname).push(pair.address);
-    }
-    const lines = [];
-    for (const hostname of collected.hostnames) {
-      lines.push(hostname);
-      for (const address of addressesByHostname.get(hostname) || []) lines.push(address);
-    }
-    for (const address of collected.standaloneAddresses) lines.push(address);
-    return lines;
+  if (format === 'hostnames') return collected.hostnames.map((host) => ({ kind: 'hostname', host }));
+  if (format === 'addresses') return collected.addresses.map((ip) => ({ kind: 'ip', ip }));
+  if (format === 'nessus') {
+    const entries = collected.pairs.map((pair) => ({ kind: 'pair', host: pair.hostname, ip: pair.address }));
+    for (const host of collected.hostnamesWithoutAddresses) entries.push({ kind: 'hostname', host });
+    for (const ip of collected.standaloneAddresses) entries.push({ kind: 'ip', ip });
+    return entries;
   }
-  const lines = [];
-  for (const pair of collected.pairs) lines.push(`${pair.hostname}[${pair.address}]`);
-  for (const hostname of collected.hostnamesWithoutAddresses) lines.push(hostname);
-  for (const address of collected.standaloneAddresses) lines.push(address);
-  return lines;
+  const addressesByHostname = new Map();
+  for (const pair of collected.pairs) {
+    if (!addressesByHostname.has(pair.hostname)) addressesByHostname.set(pair.hostname, []);
+    addressesByHostname.get(pair.hostname).push(pair.address);
+  }
+  const entries = [];
+  for (const hostname of collected.hostnames) {
+    entries.push({ kind: 'hostname', host: hostname });
+    for (const address of addressesByHostname.get(hostname) || []) entries.push({ kind: 'ip', ip: address });
+  }
+  for (const address of collected.standaloneAddresses) entries.push({ kind: 'ip', ip: address });
+  return entries;
+}
+
+function targetLines(entries) {
+  return entries.map(entryToLine);
 }
 
 /**
@@ -343,10 +352,12 @@ function targetLines(collected, options = {}) {
  */
 export function buildScanTargets(model, options = {}) {
   const collected = collectScanTargets(model, options);
-  const lines = targetLines(collected, options);
+  const entries = targetEntries(collected, options);
+  const lines = targetLines(entries);
   return {
     text: lines.length ? `${lines.join('\n')}\n` : '',
     lines,
+    entries,
     counts: {
       zones: collected.zones,
       hostnames: collected.hostnames.length,

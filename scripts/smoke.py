@@ -222,6 +222,71 @@ def run_env_permission_test(failures: list[str]) -> None:
         failures.append("Group/world-readable .env file did not produce a warning")
 
 
+def run_reachability_tests(failures: list[str]) -> None:
+    port = free_port()
+    env = {
+        **os.environ,
+        "BIND_WORKBENCH_ENV_FILE": os.devnull,
+        "BIND_WORKBENCH_REACHABILITY": "1",
+    }
+    env.pop("BIND_WORKBENCH_PASSWORD", None)
+    process = subprocess.Popen(
+        [sys.executable, str(ROOT / "start.py"), "--host", HOST, "--port", str(port), "--no-browser"],
+        cwd=str(ROOT),
+        env=env,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    try:
+        wait_for(port)
+        status, _, body = auth_request(port, "/api/reachability-status")
+        data = json.loads(body)
+        if status != 200 or not data.get("enabled"):
+            failures.append("reachability-status did not report enabled checks")
+        status, _, body = auth_request(
+            port,
+            "/api/reachability",
+            "POST",
+            {"Content-Type": "application/json"},
+            json.dumps({"checks": ["http"], "targets": [{"kind": "ip", "ip": "127.0.0.1"}]}).encode(),
+        )
+        if status != 403:
+            failures.append("reachability endpoint accepted a request without its CSRF header")
+        status, headers, body = auth_request(
+            port,
+            "/api/reachability",
+            "POST",
+            {
+                "Content-Type": "application/json",
+                "X-Bind-Reachability": "1",
+                "Origin": f"http://{HOST}:{port}",
+            },
+            json.dumps({"checks": ["http"], "targets": [{"kind": "ip", "ip": "127.0.0.1"}]}).encode(),
+        )
+        data = json.loads(body) if body else {}
+        if status != 200 or not data.get("ok") or len(data.get("results", [])) != 1:
+            failures.append("reachability endpoint did not return one result")
+        status, _, _ = auth_request(
+            port,
+            "/api/reachability",
+            "POST",
+            {
+                "Content-Type": "application/json",
+                "X-Bind-Reachability": "1",
+                "Origin": f"http://{HOST}:{port}",
+            },
+            json.dumps({"checks": ["http"], "targets": [{"kind": "hostname", "host": "bad host!"}]}).encode(),
+        )
+        if status != 400:
+            failures.append("reachability endpoint accepted an invalid target")
+    finally:
+        process.terminate()
+        try:
+            process.wait(timeout=3)
+        except subprocess.TimeoutExpired:
+            process.kill()
+
+
 def main() -> int:
     port = free_port()
     outside = Path(tempfile.mkdtemp(prefix="bind-smoke-"))
@@ -353,6 +418,7 @@ def main() -> int:
 
         run_auth_tests(failures)
         run_env_permission_test(failures)
+        run_reachability_tests(failures)
     finally:
         process.terminate()
         try:
@@ -372,7 +438,7 @@ def main() -> int:
         for failure in failures:
             print(f"  error: {failure}")
         return 1
-    print("  headers, MIME types, routing, containment, malformed requests, .env permissions and password gate: OK")
+    print("  headers, MIME types, routing, containment, malformed requests, .env permissions, password gate and optional reachability API: OK")
     return 0
 
 

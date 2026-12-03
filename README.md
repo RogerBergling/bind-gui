@@ -1,6 +1,6 @@
 # BIND Workbench
 
-**Project facts (2026-12-02):** version **1.1.6** · browser SPA + Python 3 standard-library server · Docker/GHCR · tests: `scripts/verify.py`, `scripts/smoke.py`, `node --test` · MIT licensed.
+**Project facts (2026-12-03):** version **1.1.7** · browser SPA + Python 3 standard-library server · Docker/GHCR · tests: `scripts/verify.py`, `scripts/smoke.py`, `tests/reachability_test.py`, `node --test` · MIT licensed.
 
 **A local-first BIND DNS configuration studio: import, explain, analyze, compare, validate, verify and safely export `named.conf` and zone files — without uploading the configuration anywhere.**
 
@@ -108,6 +108,20 @@ docker compose logs --tail=20
 
 If you run `python3 start.py` directly, `.env` is loaded from the directory containing `start.py`; use `BIND_WORKBENCH_ENV_FILE=/path/to/.env` if it lives elsewhere. If `BIND_WORKBENCH_PASSWORD` is empty, the app login gate is deliberately disabled. Keep `.env` at mode `0600`, and prefer a secret manager for shared or production deployments; environment variables are visible to users who can inspect the container.
 
+### Optional reachability checks
+
+The scan-target exporter can optionally ask the local server to test whether targets answer before you download them:
+
+```text
+BIND_WORKBENCH_REACHABILITY=1
+```
+
+When enabled, the server checks DNS resolution and TCP HTTP (80), HTTPS (443) and FTP (21). ICMP ping is included only when the container has a working `ping` binary and the required network capability; the default image drops all capabilities and has no working ICMP path, so the Ping option is shown as unavailable. The browser sends the target hostnames and IPs to this local endpoint, and the server makes outbound connections to them from the container's network namespace, so the container must be able to reach those targets. Configuration files are still never uploaded or stored.
+
+This endpoint is disabled by default. Treat enabling it as granting the container permission to connect to whatever targets you select, and keep the app on localhost or behind authentication and TLS. The endpoint uses a same-origin request header, a JSON content type, target validation, a fixed timeout, a bounded worker pool and a one-check-at-a-time limit.
+
+If ping must work, build an image that includes `iputils` and add `NET_RAW` to the container. That weakens the default security posture; HTTP, HTTPS and FTP checks do not need it.
+
 ### Theme modes
 
 `APP_THEME` sets the first-visit theme. The theme toggle saves the visitor's
@@ -138,7 +152,7 @@ applied before first paint, so there is no theme flash.
 5. Open **Compare** to compare two files, or a saved snapshot with the current workspace.
 6. Enable **Live DNS** only when you want public DNS checks. Optionally add your own HTTPS DoH JSON resolver, then verify records or walk the DNSSEC chain.
 7. Use **Export bundle** to download the multi-file ZIP with a manifest, `validate.sh`, `VALIDATE.md` and `VERIFY.md`.
-8. In **Zones** or the Workbench zones tab, use **Nessus targets** to download hostnames and IP addresses for every domain or only selected zones.
+8. In **Zones** or the Workbench zones tab, use **Nessus targets** to download hostnames and IP addresses for every domain or only selected zones. If `BIND_WORKBENCH_REACHABILITY=1` is set, optionally check HTTP/HTTPS/FTP/ping liveness and export only targets that answered.
 9. Save snapshots from the Workbench; review, compare and restore them in **History**.
 
 Everything except the explicit DoH queries runs locally in the browser.
@@ -215,7 +229,7 @@ The score is a review aid, not a certification. The **Best practices** tab is a 
 - Searchable record table with owner, TTL, class, type, canonical RDATA and an exact source-line link.
 - SOA timer summary, apex NS list, DNSSEC inventory and denial-of-existence state.
 - Copy-ready `named-checkzone` command and a direct link to live verification.
-- **Nessus scan targets** export: download hostnames and A/AAAA addresses for all domains or selected zones. By default each hostname is written on its own line followed by its IP addresses on separate lines; `hostname[ip]` pairs, plain hostnames, and plain IP addresses are also available. A subnet filter (`192.236.0.0/16`, `192.236`, `192.236.*` or an exact IP) keeps external addresses out of the list. Referenced MX/NS/SRV/PTR names and wildcards are optional.
+- **Nessus scan targets** export: download hostnames and A/AAAA addresses for all domains or selected zones. By default each hostname is written on its own line followed by its IP addresses on separate lines; `hostname[ip]` pairs, plain hostnames, and plain IP addresses are also available. A subnet filter (`192.236.0.0/16`, `192.236`, `192.236.*` or an exact IP) keeps external addresses out of the list. Referenced MX/NS/SRV/PTR names and wildcards are optional. An optional server-side reachability check can test HTTP/HTTPS/FTP and ICMP ping, then omit dead targets from the download.
 - Standalone zone files are parsed with an inferred origin; parent and child zones imported together enable cross-zone checks.
 
 ### Compare: line and semantic diffs
@@ -273,7 +287,7 @@ The export bundle is built in the browser and downloaded as a ZIP:
 
 The ZIP can be re-imported. Source paths, hashes and the workspace manifest make the bundle reviewable. There is no automatic deployment, SSH, `rndc` call or write to a server.
 
-For vulnerability scanning, **Nessus targets** is a separate plain-text export built from A/AAAA records. It can cover the whole workspace or selected domains. By default it writes each hostname on one line followed by its IP addresses on separate lines; it can also write `hostname[ip]` pairs, hostnames only, or IP addresses only. Use the subnet field to export only addresses you own — for example `192.236` or `192.236.0.0/16`. Hostnames with no address inside the filter are omitted, so external addresses never enter the target file.
+For vulnerability scanning, **Nessus targets** is a separate plain-text export built from A/AAAA records. It can cover the whole workspace or selected domains. By default it writes each hostname on one line followed by its IP addresses on separate lines; it can also write `hostname[ip]` pairs, hostnames only, or IP addresses only. Use the subnet field to export only addresses you own — for example `192.236` or `192.236.0.0/16`. Hostnames with no address inside the filter are omitted, so external addresses never enter the target file. With the optional server-side reachability check enabled, dead DNS names and addresses that answer on none of HTTP, HTTPS, FTP or ping are removed from the download.
 
 ### Learn: deep explanations, not tooltips
 
@@ -296,13 +310,15 @@ Browser tab
                                                    │
                                              up to 100 snapshots
   Live DNS (opt-in) ──► built-in/custom DoH (query name/type only)
+  Reachability (opt-in) ──► local server ──► selected target hostnames/IPs
 Server / container
   static files + GET /version.json + optional auth session API
+  optional reachability checks (off unless BIND_WORKBENCH_REACHABILITY=1)
 ```
 
-- The container runs a Python stdlib static server. It has no config API, database, write path or configuration storage. The optional password gates add only `/api/auth-status`, `/api/login`, `/api/logout`, `/api/upload-status` and `/api/upload-auth`: session and import-password checks, never configuration data.
+- The container runs a Python stdlib static server. It has no config API, database, write path or configuration storage. The optional password gates add only `/api/auth-status`, `/api/login`, `/api/logout`, `/api/upload-status` and `/api/upload-auth`: session and import-password checks, never configuration data. The optional `/api/reachability-status` and `/api/reachability` endpoints receive only selected target hostnames/IPs when reachability is explicitly enabled; they never receive configuration files.
 - Imported configs are read by the browser and serialized into `localStorage` only when you import, edit or save.
-- The app fetches `/version.json` for build metadata. When a password is configured, `/api/auth-status`, `/api/login`, `/api/logout`, `/api/upload-status` and `/api/upload-auth` handle only the session/import-password checks. Live DNS fetches go to the selected DoH endpoint after opt-in: Cloudflare, Google or a custom HTTPS URL stored in localStorage.
+- The app fetches `/version.json` for build metadata. When a password is configured, `/api/auth-status`, `/api/login`, `/api/logout`, `/api/upload-status` and `/api/upload-auth` handle only the session/import-password checks. Live DNS fetches go to the selected DoH endpoint after opt-in: Cloudflare, Google or a custom HTTPS URL stored in localStorage. Reachability checks stay on the local server and are disabled unless `BIND_WORKBENCH_REACHABILITY=1`.
 - No external fonts, CDNs, analytics, crash reporting or advertising.
 - Strict CSP, `frame-ancestors 'none'`, `no-referrer`, `nosniff`, COOP/CORP and `no-store` caching.
 - The Docker image runs as a non-root user, read-only, with all capabilities dropped and `no-new-privileges` in the included Compose file.

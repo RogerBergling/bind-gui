@@ -94,6 +94,17 @@ test('writes hostnames and their IP addresses on separate lines by default', () 
   assert.equal(result.counts.lines, result.lines.length);
 });
 
+test('exposes structured target entries for reachability checks', () => {
+  const result = buildScanTargets(model);
+  assert.deepEqual(result.entries.slice(0, 3), [
+    { kind: 'hostname', host: 'api.other.test' },
+    { kind: 'ip', ip: '198.51.100.10' },
+    { kind: 'ip', ip: '2001:db8::10' },
+  ]);
+  const pairs = buildScanTargets(model, { format: 'nessus' });
+  assert.deepEqual(pairs.entries[0], { kind: 'pair', host: 'api.other.test', ip: '198.51.100.10' });
+});
+
 test('builds a Nessus target list with hostname[ip] pairs when requested', () => {
   const result = buildScanTargets(model, { format: 'nessus' });
   assert.ok(result.lines.includes('www.example.com[192.0.2.80]'));

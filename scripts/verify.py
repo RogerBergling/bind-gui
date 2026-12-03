@@ -190,6 +190,10 @@ def check_start_py() -> None:
         "BIND_WORKBENCH_UPLOAD_PASSWORD",
         "/api/upload-auth",
         "/api/upload-status",
+        "/api/reachability",
+        "/api/reachability-status",
+        "BIND_WORKBENCH_REACHABILITY",
+        "X-Bind-Reachability",
         "hmac.compare_digest",
         "HttpOnly",
         "SameSite=Strict",
@@ -209,6 +213,8 @@ def check_start_py() -> None:
         fail("start.py CSP must not allow plain-HTTP DoH endpoints")
     if "BIND_WORKBENCH_PASSWORD" not in compose_for_check():
         fail("compose.yaml does not expose BIND_WORKBENCH_PASSWORD")
+    if "BIND_WORKBENCH_REACHABILITY" not in compose_for_check():
+        fail("compose.yaml does not expose BIND_WORKBENCH_REACHABILITY")
 
 
 def compose_for_check() -> str:

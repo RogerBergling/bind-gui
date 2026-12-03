@@ -4,11 +4,14 @@
 The application is a browser-only single-page app. This process never handles
 configuration data and has no configuration write path: it serves files from
 ./public. The only non-static endpoints are the optional password-session
-routes described below.
+routes and the opt-in reachability checker described below.
 
 Optional password protection:
     BIND_WORKBENCH_PASSWORD=... python3 start.py
     BIND_WORKBENCH_UPLOAD_PASSWORD=... python3 start.py
+
+Optional server-side reachability checks for scan-target exports:
+    BIND_WORKBENCH_REACHABILITY=1 python3 start.py
 
 When BIND_WORKBENCH_PASSWORD is set, the whole app is gated behind a login
 page and an HttpOnly session cookie. BIND_WORKBENCH_UPLOAD_PASSWORD adds a
@@ -25,14 +28,20 @@ hmac.compare_digest and are never embedded in the frontend bundle.
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import contextlib
 import functools
 import hmac
 import http.server
+import ipaddress
 import json
 import os
+import re
 import secrets
+import shutil
 import socket
+import ssl
+import subprocess
 import sys
 import threading
 import time
@@ -114,6 +123,55 @@ try:
 except ValueError:
     _SESSION_HOURS = 12
 SESSION_TTL_SECONDS = max(300, min(72 * 3600, _SESSION_HOURS * 3600))
+
+REACHABILITY_ENV = "BIND_WORKBENCH_REACHABILITY"
+REACHABILITY_ENABLED = os.environ.get(REACHABILITY_ENV, "").strip().lower() in {"1", "true", "yes", "on"}
+REACHABILITY_MAX_TARGETS = 40
+REACHABILITY_MAX_WORKERS = 12
+REACHABILITY_TIMEOUT = 1.2
+REACHABILITY_DEADLINE_SECONDS = 22.0
+REACHABILITY_MAX_RESOLVED = 4
+REACHABILITY_BODY_LIMIT = 64 * 1024
+REACHABILITY_CHECKS = ("http", "https", "ftp", "ping")
+REACHABILITY_PORTS = {"http": 80, "https": 443, "ftp": 21}
+PING_BINARY = shutil.which("ping")
+
+
+def ping_command(target: str) -> list[str] | None:
+    if not PING_BINARY:
+        return None
+    if os.name == "nt":
+        command = [PING_BINARY, "-n", "1", "-w", "1000"]
+    elif sys.platform == "darwin":
+        command = [PING_BINARY, "-c", "1", "-W", "1000"]
+    else:
+        command = [PING_BINARY, "-c", "1", "-W", "1"]
+    if ":" in target:
+        command.append("-6")
+    command.append(target)
+    return command
+
+
+def _detect_ping() -> bool:
+    command = ping_command("127.0.0.1")
+    if not command:
+        return False
+    try:
+        completed = subprocess.run(
+            command,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=2.5,
+            check=False,
+        )
+        return completed.returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+PING_AVAILABLE = _detect_ping()
+REACHABILITY_SLOT = threading.BoundedSemaphore(1)
+
 LOGIN_PAGE = WEB_ROOT / "login.html"
 LOGIN_ASSETS = {"/login", "/login.html", "/login.js", "/assets/css/app.css"}
 LOGIN_BODY_LIMIT = 4096
@@ -161,6 +219,231 @@ def _prune_sessions(now: float | None = None) -> None:
         expired = [token for token, expiry in SESSIONS.items() if expiry <= current]
         for token in expired:
             SESSIONS.pop(token, None)
+
+
+HOSTNAME_LABEL = re.compile(r"^[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9_])?$")
+
+
+def reachability_status() -> dict:
+    return {
+        "enabled": REACHABILITY_ENABLED,
+        "checks": ["http", "https", "ftp"],
+        "ping": PING_AVAILABLE,
+        "maxTargets": REACHABILITY_MAX_TARGETS,
+        "timeoutSeconds": REACHABILITY_TIMEOUT,
+        "deadlineSeconds": REACHABILITY_DEADLINE_SECONDS,
+    }
+
+
+def _is_ip_literal(value: str) -> bool:
+    try:
+        ipaddress.ip_address(value)
+        return True
+    except ValueError:
+        return False
+
+
+def normalize_hostname(value) -> str | None:
+    raw = str(value or "").strip().rstrip(".").lower()
+    if not raw or len(raw) > 253 or _is_ip_literal(raw):
+        return None
+    try:
+        host = raw.encode("idna").decode("ascii")
+    except UnicodeError:
+        return None
+    if len(host) > 253:
+        return None
+    labels = host.split(".")
+    if not labels or any(not label or len(label) > 63 or not HOSTNAME_LABEL.match(label) for label in labels):
+        return None
+    return host
+
+
+def normalize_ip(value) -> str | None:
+    text = str(value or "").strip()
+    if text.startswith("[") and text.endswith("]"):
+        text = text[1:-1]
+    try:
+        return str(ipaddress.ip_address(text))
+    except ValueError:
+        return None
+
+
+def normalize_target_entry(value) -> dict | None:
+    if not isinstance(value, dict):
+        return None
+    kind = value.get("kind")
+    if kind == "hostname":
+        host = normalize_hostname(value.get("host"))
+        return {"kind": "hostname", "host": host} if host else None
+    if kind == "ip":
+        ip = normalize_ip(value.get("ip"))
+        return {"kind": "ip", "ip": ip} if ip else None
+    if kind == "pair":
+        host = normalize_hostname(value.get("host"))
+        ip = normalize_ip(value.get("ip"))
+        if host and ip:
+            return {"kind": "pair", "host": host, "ip": ip}
+    return None
+
+
+def resolve_host(host: str) -> list[str]:
+    try:
+        infos = socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)
+    except (socket.gaierror, OSError):
+        return []
+    resolved: list[str] = []
+    for info in infos:
+        try:
+            ip = ipaddress.ip_address(info[4][0])
+        except ValueError:
+            continue
+        text = str(ip)
+        if text not in resolved:
+            resolved.append(text)
+        if len(resolved) >= REACHABILITY_MAX_RESOLVED:
+            break
+    return resolved
+
+
+def check_http_service(ip: str, port: int, hostname: str | None, use_tls: bool) -> bool:
+    if hostname:
+        host_header = hostname
+    elif ":" in ip:
+        host_header = f"[{ip}]"
+    else:
+        host_header = ip
+    sock = None
+    stream = None
+    try:
+        sock = socket.create_connection((ip, port), timeout=REACHABILITY_TIMEOUT)
+        sock.settimeout(REACHABILITY_TIMEOUT)
+        stream = sock
+        if use_tls:
+            context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+            context.check_hostname = False
+            context.verify_mode = ssl.CERT_NONE
+            server_name = hostname if hostname and not _is_ip_literal(hostname) else None
+            stream = context.wrap_socket(sock, server_hostname=server_name)
+            stream.settimeout(REACHABILITY_TIMEOUT)
+        request = (
+            f"HEAD / HTTP/1.0\r\n"
+            f"Host: {host_header}\r\n"
+            f"User-Agent: BIND-Workbench-Reachability\r\n"
+            f"Connection: close\r\n\r\n"
+        ).encode("ascii", "replace")
+        stream.sendall(request)
+        return stream.recv(1024).startswith(b"HTTP/")
+    except (OSError, ssl.SSLError, ValueError):
+        return False
+    finally:
+        if stream is not None and stream is not sock:
+            with contextlib.suppress(OSError):
+                stream.close()
+        if sock is not None:
+            with contextlib.suppress(OSError):
+                sock.close()
+
+
+def check_ftp_service(ip: str, port: int = 21) -> bool:
+    try:
+        with socket.create_connection((ip, port), timeout=REACHABILITY_TIMEOUT) as sock:
+            sock.settimeout(REACHABILITY_TIMEOUT)
+            return sock.recv(512).startswith(b"220")
+    except OSError:
+        return False
+
+
+def check_ping(target: str) -> bool | None:
+    if not PING_AVAILABLE:
+        return None
+    command = ping_command(target)
+    if not command:
+        return None
+    try:
+        completed = subprocess.run(
+            command,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=2.5,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if completed.returncode == 0:
+        return True
+    if completed.returncode == 1:
+        return False
+    return None
+
+
+def check_services(ip: str, checks: list[str], hostname: str | None = None) -> dict[str, bool]:
+    services: dict[str, bool] = {}
+    for check in checks:
+        port = REACHABILITY_PORTS.get(check)
+        if port is None:
+            continue
+        if check in ("http", "https"):
+            services[check] = check_http_service(ip, port, hostname, check == "https")
+        elif check == "ftp":
+            services[check] = check_ftp_service(ip, port)
+    return services
+
+
+def check_target(entry: dict, checks: list[str], deadline: float) -> dict:
+    kind = entry["kind"]
+    result: dict = {"kind": kind}
+    if kind == "hostname":
+        result["host"] = entry["host"]
+    elif kind == "ip":
+        result["ip"] = entry["ip"]
+    else:
+        result["host"] = entry["host"]
+        result["ip"] = entry["ip"]
+
+    if time.monotonic() > deadline:
+        result.update(services={}, ping=None, dnsOk=None, resolvedIps=[], skipped=True, alive=False)
+        return result
+
+    service_checks = [check for check in checks if check in REACHABILITY_PORTS]
+    if kind == "ip":
+        services = check_services(entry["ip"], service_checks)
+        ping = check_ping(entry["ip"]) if "ping" in checks else None
+        result.update(services=services, ping=ping, alive=any(services.values()) or ping is True)
+        return result
+
+    host = entry["host"]
+    resolved = resolve_host(host)
+    result["dnsOk"] = bool(resolved)
+    result["resolvedIps"] = resolved
+    if not resolved:
+        result.update(services={}, ping=None, alive=False)
+        return result
+
+    if kind == "pair":
+        services = check_services(entry["ip"], service_checks, hostname=host)
+        ping = check_ping(entry["ip"]) if "ping" in checks else None
+        result.update(services=services, ping=ping)
+        result["alive"] = bool(result["dnsOk"] and (any(services.values()) or ping is True))
+        return result
+
+    services = {check: False for check in service_checks}
+    for ip in resolved:
+        current = check_services(ip, service_checks, hostname=host)
+        for name, value in current.items():
+            if value:
+                services[name] = True
+    ping = check_ping(host) if "ping" in checks else None
+    result.update(services=services, ping=ping)
+    result["alive"] = bool(any(services.values()) or ping is True)
+    return result
+
+
+def run_reachability(targets: list[dict], checks: list[str]) -> tuple[list[dict], bool]:
+    deadline = time.monotonic() + REACHABILITY_DEADLINE_SECONDS
+    with concurrent.futures.ThreadPoolExecutor(max_workers=REACHABILITY_MAX_WORKERS) as executor:
+        results = list(executor.map(lambda entry: check_target(entry, checks, deadline), targets))
+    return results, all(not result.get("skipped") for result in results)
 
 
 class BoundedThreadingHTTPServer(http.server.ThreadingHTTPServer):
@@ -435,6 +718,101 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         with FAILURES_LOCK:
             UPLOAD_FAILURES.pop(self._client_ip(), None)
 
+    def _origin_allowed(self, origin: str) -> bool:
+        host = self.headers.get("Host", "")
+        if not host:
+            return False
+        scheme = "https" if self._is_https() else "http"
+        try:
+            parsed = urllib.parse.urlsplit(origin)
+        except ValueError:
+            return False
+        return parsed.scheme == scheme and parsed.netloc == host
+
+    def _handle_reachability(self) -> None:
+        if not REACHABILITY_ENABLED:
+            self._send_json(404, {"ok": False, "error": "Reachability checks are disabled."})
+            return
+        if AUTH_ENABLED and not self._authenticated():
+            self._send_json(401, {"ok": False, "error": "Authentication required."})
+            return
+        if self.headers.get("X-Bind-Reachability") != "1":
+            self._send_json(403, {"ok": False, "error": "Missing reachability request header."})
+            return
+        origin = self.headers.get("Origin")
+        if origin and not self._origin_allowed(origin):
+            self._send_json(403, {"ok": False, "error": "Cross-origin reachability requests are not allowed."})
+            return
+        if self.headers.get("Sec-Fetch-Site") not in (None, "same-origin", "none"):
+            self._send_json(403, {"ok": False, "error": "Cross-site reachability requests are not allowed."})
+            return
+        if not (self.headers.get("Content-Type") or "").lower().startswith("application/json"):
+            self._send_json(415, {"ok": False, "error": "Send a JSON request body."})
+            return
+        try:
+            length = int(self.headers.get("Content-Length", "0") or "0")
+        except ValueError:
+            length = 0
+        if length <= 0 or length > REACHABILITY_BODY_LIMIT:
+            self._send_json(400, {"ok": False, "error": "Invalid or oversized request body."})
+            return
+        if not REACHABILITY_SLOT.acquire(blocking=False):
+            self._send_json(429, {"ok": False, "error": "A reachability check is already running. Try again shortly."})
+            return
+        try:
+            raw = self.rfile.read(length)
+            try:
+                data = json.loads(raw.decode("utf-8"))
+            except (UnicodeError, ValueError):
+                data = None
+            if not isinstance(data, dict):
+                self._send_json(400, {"ok": False, "error": "The request body must be a JSON object."})
+                return
+            raw_checks = data.get("checks")
+            if not isinstance(raw_checks, list):
+                self._send_json(400, {"ok": False, "error": "The checks field must be a list."})
+                return
+            checks: list[str] = []
+            for value in raw_checks:
+                check = str(value).strip().lower()
+                if check in REACHABILITY_CHECKS and check not in checks:
+                    checks.append(check)
+            if not checks:
+                self._send_json(400, {"ok": False, "error": "Select at least one reachability check."})
+                return
+            if checks == ["ping"] and not PING_AVAILABLE:
+                self._send_json(400, {"ok": False, "error": "ICMP ping is not available in this server."})
+                return
+            raw_targets = data.get("targets")
+            if not isinstance(raw_targets, list) or not raw_targets or len(raw_targets) > REACHABILITY_MAX_TARGETS:
+                self._send_json(400, {
+                    "ok": False,
+                    "error": f"Send between 1 and {REACHABILITY_MAX_TARGETS} targets.",
+                })
+                return
+            targets: list[dict] = []
+            for index, item in enumerate(raw_targets):
+                normalized = normalize_target_entry(item)
+                if normalized is None:
+                    self._send_json(400, {"ok": False, "error": f"Target {index + 1} is not a valid hostname, IP or host/IP pair."})
+                    return
+                targets.append(normalized)
+            results, complete = run_reachability(targets, checks)
+            self._send_json(200, {
+                "ok": True,
+                "checkedAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                "checks": checks,
+                "pingAvailable": PING_AVAILABLE,
+                "complete": complete,
+                "results": results,
+            })
+        except OSError:
+            self._send_json(400, {"ok": False, "error": "Could not read the request body."})
+        except Exception:
+            self._send_json(500, {"ok": False, "error": "The reachability check failed."})
+        finally:
+            REACHABILITY_SLOT.release()
+
     def _handle_upload_auth(self) -> None:
         if AUTH_ENABLED and not self._authenticated():
             self._send_json(401, {"ok": False, "error": "Authentication required."})
@@ -542,6 +920,12 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         if path == "/api/upload-status":
             self._upload_status()
             return False
+        if path == "/api/reachability-status":
+            if AUTH_ENABLED and not self._authenticated():
+                self._send_json(401, {"ok": False, "error": "Authentication required."})
+            else:
+                self._send_json(200, reachability_status())
+            return False
         if path in ("/login", "/login.html"):
             if AUTH_ENABLED:
                 self._serve_login()
@@ -582,6 +966,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return
         if path == "/api/upload-auth":
             self._handle_upload_auth()
+            return
+        if path == "/api/reachability":
+            self._handle_reachability()
             return
         self._send_json(404, {"ok": False, "error": "Not found."})
 
