@@ -1,3 +1,5 @@
+> **Live demos and hosted apps:** <https://blog.bergling.net/apps/>
+
 # BIND Workbench
 
 **Project facts (2026-12-03):** version **1.1.9** · browser SPA + Python 3 standard-library server · Docker/GHCR · tests: `scripts/verify.py`, `scripts/smoke.py`, `tests/reachability_test.py`, `node --test` · MIT licensed.
