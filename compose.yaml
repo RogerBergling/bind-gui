@@ -35,6 +35,8 @@ services:
       BIND_WORKBENCH_SESSION_HOURS: ${BIND_WORKBENCH_SESSION_HOURS:-12}
       # Optional server-side reachability checks for the scan-target exporter.
       BIND_WORKBENCH_REACHABILITY: ${BIND_WORKBENCH_REACHABILITY:-0}
+      BIND_WORKBENCH_REACHABILITY_ALLOW_PRIVATE: ${BIND_WORKBENCH_REACHABILITY_ALLOW_PRIVATE:-0}
+      BIND_WORKBENCH_REACHABILITY_ALLOW_LOCAL: ${BIND_WORKBENCH_REACHABILITY_ALLOW_LOCAL:-0}
       # First-visit theme: dark, light or system. A saved toggle choice wins.
       APP_THEME: ${APP_THEME:-dark}
     tmpfs:

@@ -193,7 +193,10 @@ def check_start_py() -> None:
         "/api/reachability",
         "/api/reachability-status",
         "BIND_WORKBENCH_REACHABILITY",
+        "BIND_WORKBENCH_REACHABILITY_ALLOW_PRIVATE",
+        "BIND_WORKBENCH_REACHABILITY_ALLOW_LOCAL",
         "X-Bind-Reachability",
+        "Strict-Transport-Security",
         "hmac.compare_digest",
         "HttpOnly",
         "SameSite=Strict",
@@ -215,6 +218,10 @@ def check_start_py() -> None:
         fail("compose.yaml does not expose BIND_WORKBENCH_PASSWORD")
     if "BIND_WORKBENCH_REACHABILITY" not in compose_for_check():
         fail("compose.yaml does not expose BIND_WORKBENCH_REACHABILITY")
+    if "BIND_WORKBENCH_REACHABILITY_ALLOW_PRIVATE" not in compose_for_check():
+        fail("compose.yaml does not expose BIND_WORKBENCH_REACHABILITY_ALLOW_PRIVATE")
+    if "BIND_WORKBENCH_REACHABILITY_ALLOW_LOCAL" not in compose_for_check():
+        fail("compose.yaml does not expose BIND_WORKBENCH_REACHABILITY_ALLOW_LOCAL")
 
 
 def compose_for_check() -> str:

@@ -2,9 +2,10 @@
 """BIND Workbench — hardened, zero-dependency static file server.
 
 The application is a browser-only single-page app. This process never handles
-configuration data and has no configuration write path: it serves files from
+configuration files and has no configuration write path: it serves files from
 ./public. The only non-static endpoints are the optional password-session
-routes and the opt-in reachability checker described below.
+routes and the opt-in reachability checker described below. The checker receives
+only the target hostnames/IPs the operator explicitly selects.
 
 Optional password protection:
     BIND_WORKBENCH_PASSWORD=... python3 start.py
@@ -12,6 +13,8 @@ Optional password protection:
 
 Optional server-side reachability checks for scan-target exports:
     BIND_WORKBENCH_REACHABILITY=1 python3 start.py
+    BIND_WORKBENCH_REACHABILITY_ALLOW_PRIVATE=1 python3 start.py # allow private/non-global
+    BIND_WORKBENCH_REACHABILITY_ALLOW_LOCAL=1 python3 start.py   # allow loopback/link-local
 
 When BIND_WORKBENCH_PASSWORD is set, the whole app is gated behind a login
 page and an HttpOnly session cookie. BIND_WORKBENCH_UPLOAD_PASSWORD adds a
@@ -126,6 +129,10 @@ SESSION_TTL_SECONDS = max(300, min(72 * 3600, _SESSION_HOURS * 3600))
 
 REACHABILITY_ENV = "BIND_WORKBENCH_REACHABILITY"
 REACHABILITY_ENABLED = os.environ.get(REACHABILITY_ENV, "").strip().lower() in {"1", "true", "yes", "on"}
+REACHABILITY_ALLOW_LOCAL_ENV = "BIND_WORKBENCH_REACHABILITY_ALLOW_LOCAL"
+REACHABILITY_ALLOW_LOCAL = os.environ.get(REACHABILITY_ALLOW_LOCAL_ENV, "").strip().lower() in {"1", "true", "yes", "on"}
+REACHABILITY_ALLOW_PRIVATE_ENV = "BIND_WORKBENCH_REACHABILITY_ALLOW_PRIVATE"
+REACHABILITY_ALLOW_PRIVATE = os.environ.get(REACHABILITY_ALLOW_PRIVATE_ENV, "").strip().lower() in {"1", "true", "yes", "on"}
 REACHABILITY_MAX_TARGETS = 40
 REACHABILITY_MAX_WORKERS = 12
 REACHABILITY_TIMEOUT = 1.2
@@ -169,7 +176,7 @@ def _detect_ping() -> bool:
         return False
 
 
-PING_AVAILABLE = _detect_ping()
+PING_AVAILABLE = _detect_ping() if REACHABILITY_ENABLED else False
 REACHABILITY_SLOT = threading.BoundedSemaphore(1)
 
 LOGIN_PAGE = WEB_ROOT / "login.html"
@@ -177,6 +184,8 @@ LOGIN_ASSETS = {"/login", "/login.html", "/login.js", "/assets/css/app.css"}
 LOGIN_BODY_LIMIT = 4096
 LOGIN_FAILURE_LIMIT = 5
 LOGIN_FAILURE_WINDOW = 60
+FAILURE_IP_LIMIT = 4096
+MAX_SESSIONS = 4096
 
 SESSIONS: dict[str, float] = {}
 SESSIONS_LOCK = threading.Lock()
@@ -221,6 +230,19 @@ def _prune_sessions(now: float | None = None) -> None:
             SESSIONS.pop(token, None)
 
 
+def _trim_failure_map(mapping: dict[str, list[float]], now: float) -> None:
+    """Bound per-IP failure state so many source addresses cannot grow it forever."""
+    if len(mapping) <= FAILURE_IP_LIMIT:
+        return
+    for key in list(mapping):
+        if len(mapping) <= FAILURE_IP_LIMIT:
+            break
+        if not any(now - stamp < LOGIN_FAILURE_WINDOW for stamp in mapping.get(key, [])):
+            mapping.pop(key, None)
+    while len(mapping) > FAILURE_IP_LIMIT:
+        mapping.pop(next(iter(mapping)), None)
+
+
 HOSTNAME_LABEL = re.compile(r"^[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9_])?$")
 
 
@@ -229,6 +251,9 @@ def reachability_status() -> dict:
         "enabled": REACHABILITY_ENABLED,
         "checks": ["http", "https", "ftp"],
         "ping": PING_AVAILABLE,
+        "allowLocal": REACHABILITY_ALLOW_LOCAL,
+        "allowPrivate": REACHABILITY_ALLOW_PRIVATE,
+        "appAuth": AUTH_ENABLED,
         "maxTargets": REACHABILITY_MAX_TARGETS,
         "timeoutSeconds": REACHABILITY_TIMEOUT,
         "deadlineSeconds": REACHABILITY_DEADLINE_SECONDS,
@@ -241,6 +266,24 @@ def _is_ip_literal(value: str) -> bool:
         return True
     except ValueError:
         return False
+
+
+def is_blocked_address(value: str) -> bool:
+    """Block SSRF-sensitive destinations unless the operator opts in."""
+    if REACHABILITY_ALLOW_LOCAL:
+        return False
+    try:
+        ip = ipaddress.ip_address(value)
+    except ValueError:
+        return True
+    if ip.version == 6 and ip.ipv4_mapped is not None:
+        ip = ip.ipv4_mapped
+    if ip.is_loopback or ip.is_link_local or ip.is_multicast or ip.is_unspecified or ip.is_reserved:
+        return True
+    # Common cloud metadata endpoints that are not classified as link-local.
+    if str(ip) in {"100.100.100.200", "fd00:ec2::254"}:
+        return True
+    return not REACHABILITY_ALLOW_PRIVATE and not ip.is_global
 
 
 def normalize_hostname(value) -> str | None:
@@ -407,6 +450,9 @@ def check_target(entry: dict, checks: list[str], deadline: float) -> dict:
 
     service_checks = [check for check in checks if check in REACHABILITY_PORTS]
     if kind == "ip":
+        if is_blocked_address(entry["ip"]):
+            result.update(services={}, ping=None, blocked=True, alive=False)
+            return result
         services = check_services(entry["ip"], service_checks)
         ping = check_ping(entry["ip"]) if "ping" in checks else None
         result.update(services=services, ping=ping, alive=any(services.values()) or ping is True)
@@ -415,12 +461,19 @@ def check_target(entry: dict, checks: list[str], deadline: float) -> dict:
     host = entry["host"]
     resolved = resolve_host(host)
     result["dnsOk"] = bool(resolved)
-    result["resolvedIps"] = resolved
     if not resolved:
-        result.update(services={}, ping=None, alive=False)
+        result.update(services={}, ping=None, resolvedIps=[], alive=False)
+        return result
+    allowed = [ip for ip in resolved if not is_blocked_address(ip)]
+    result["resolvedIps"] = allowed
+    if not allowed:
+        result.update(services={}, ping=None, blocked=True, alive=False)
         return result
 
     if kind == "pair":
+        if is_blocked_address(entry["ip"]):
+            result.update(services={}, ping=None, blocked=True, alive=False)
+            return result
         services = check_services(entry["ip"], service_checks, hostname=host)
         ping = check_ping(entry["ip"]) if "ping" in checks else None
         result.update(services=services, ping=ping)
@@ -428,12 +481,20 @@ def check_target(entry: dict, checks: list[str], deadline: float) -> dict:
         return result
 
     services = {check: False for check in service_checks}
-    for ip in resolved:
+    for ip in allowed:
         current = check_services(ip, service_checks, hostname=host)
         for name, value in current.items():
             if value:
                 services[name] = True
-    ping = check_ping(host) if "ping" in checks else None
+    ping = False if "ping" in checks else None
+    if "ping" in checks:
+        for ip in allowed:
+            answer = check_ping(ip)
+            if answer is True:
+                ping = True
+                break
+            if answer is None:
+                ping = None
     result.update(services=services, ping=ping)
     result["alive"] = bool(any(services.values()) or ping is True)
     return result
@@ -514,6 +575,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         self.send_header("Cache-Control", NO_CACHE)
         for name, value in SECURITY_HEADERS.items():
             self.send_header(name, value)
+        if self._is_https():
+            self.send_header("Strict-Transport-Security", "max-age=31536000")
         with contextlib.suppress(Exception):
             super().end_headers()
 
@@ -676,7 +739,10 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         now = time.time()
         with FAILURES_LOCK:
             failures = [stamp for stamp in LOGIN_FAILURES.get(ip, []) if now - stamp < LOGIN_FAILURE_WINDOW]
-            LOGIN_FAILURES[ip] = failures
+            if failures:
+                LOGIN_FAILURES[ip] = failures
+            else:
+                LOGIN_FAILURES.pop(ip, None)
             return len(failures) >= LOGIN_FAILURE_LIMIT
 
     def _record_login_failure(self) -> None:
@@ -686,6 +752,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             failures = [stamp for stamp in LOGIN_FAILURES.get(ip, []) if now - stamp < LOGIN_FAILURE_WINDOW]
             failures.append(now)
             LOGIN_FAILURES[ip] = failures[-LOGIN_FAILURE_LIMIT:]
+            _trim_failure_map(LOGIN_FAILURES, now)
 
     def _clear_login_failures(self) -> None:
         with FAILURES_LOCK:
@@ -703,7 +770,10 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         now = time.time()
         with FAILURES_LOCK:
             failures = [stamp for stamp in UPLOAD_FAILURES.get(ip, []) if now - stamp < LOGIN_FAILURE_WINDOW]
-            UPLOAD_FAILURES[ip] = failures
+            if failures:
+                UPLOAD_FAILURES[ip] = failures
+            else:
+                UPLOAD_FAILURES.pop(ip, None)
             return len(failures) >= LOGIN_FAILURE_LIMIT
 
     def _record_upload_failure(self) -> None:
@@ -713,6 +783,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             failures = [stamp for stamp in UPLOAD_FAILURES.get(ip, []) if now - stamp < LOGIN_FAILURE_WINDOW]
             failures.append(now)
             UPLOAD_FAILURES[ip] = failures[-LOGIN_FAILURE_LIMIT:]
+            _trim_failure_map(UPLOAD_FAILURES, now)
 
     def _clear_upload_failures(self) -> None:
         with FAILURES_LOCK:
@@ -729,6 +800,12 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return False
         return parsed.scheme == scheme and parsed.netloc == host
 
+    def _same_origin_request(self) -> bool:
+        origin = self.headers.get("Origin")
+        if origin and not self._origin_allowed(origin):
+            return False
+        return self.headers.get("Sec-Fetch-Site") in (None, "same-origin", "none")
+
     def _handle_reachability(self) -> None:
         if not REACHABILITY_ENABLED:
             self._send_json(404, {"ok": False, "error": "Reachability checks are disabled."})
@@ -739,12 +816,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         if self.headers.get("X-Bind-Reachability") != "1":
             self._send_json(403, {"ok": False, "error": "Missing reachability request header."})
             return
-        origin = self.headers.get("Origin")
-        if origin and not self._origin_allowed(origin):
+        if not self._same_origin_request():
             self._send_json(403, {"ok": False, "error": "Cross-origin reachability requests are not allowed."})
-            return
-        if self.headers.get("Sec-Fetch-Site") not in (None, "same-origin", "none"):
-            self._send_json(403, {"ok": False, "error": "Cross-site reachability requests are not allowed."})
             return
         if not (self.headers.get("Content-Type") or "").lower().startswith("application/json"):
             self._send_json(415, {"ok": False, "error": "Send a JSON request body."})
@@ -814,6 +887,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             REACHABILITY_SLOT.release()
 
     def _handle_upload_auth(self) -> None:
+        if not self._same_origin_request():
+            self._send_json(403, {"ok": False, "error": "Cross-origin import checks are not allowed."})
+            return
         if AUTH_ENABLED and not self._authenticated():
             self._send_json(401, {"ok": False, "error": "Authentication required."})
             return
@@ -832,6 +908,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         self._send_json(200, {"ok": True})
 
     def _handle_login(self) -> None:
+        if not self._same_origin_request():
+            self._send_json(403, {"ok": False, "error": "Cross-origin login requests are not allowed."})
+            return
         if not AUTH_ENABLED:
             self._send_json(200, {"ok": True})
             return
@@ -871,6 +950,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         now = time.time()
         _prune_sessions(now)
         with SESSIONS_LOCK:
+            if len(SESSIONS) >= MAX_SESSIONS:
+                oldest = min(SESSIONS, key=SESSIONS.get)
+                SESSIONS.pop(oldest, None)
             SESSIONS[token] = now + SESSION_TTL_SECONDS
         self._clear_login_failures()
         self._send_json(200, {"ok": True}, [("Set-Cookie", self._cookie_header(token))])
@@ -888,6 +970,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         return "; ".join(parts)
 
     def _handle_logout(self) -> None:
+        if not self._same_origin_request():
+            self._send_json(403, {"ok": False, "error": "Cross-origin logout requests are not allowed."})
+            return
         token = self._session_token()
         if token:
             with SESSIONS_LOCK:
@@ -947,11 +1032,17 @@ class Handler(http.server.SimpleHTTPRequestHandler):
     def do_GET(self) -> None:  # noqa: N802 (stdlib naming)
         if not self._gate():
             return
+        if self._path().startswith("/api/"):
+            self._send_json(404, {"ok": False, "error": "Not found."})
+            return
         self._resolve_route()
         super().do_GET()
 
     def do_HEAD(self) -> None:  # noqa: N802 (stdlib naming)
         if not self._gate():
+            return
+        if self._path().startswith("/api/"):
+            self._send_json(404, {"ok": False, "error": "Not found."})
             return
         self._resolve_route()
         super().do_HEAD()
@@ -1014,6 +1105,25 @@ def main() -> int:
         return 1
     if AUTH_ENABLED and len(AUTH_PASSWORD) < 12:
         print("Warning: BIND_WORKBENCH_PASSWORD is shorter than 12 characters.", file=sys.stderr)
+    if REACHABILITY_ENABLED and not AUTH_ENABLED:
+        print(
+            "Warning: reachability checks are enabled without BIND_WORKBENCH_PASSWORD. "
+            "Anyone who can reach this app can make the server connect to scan targets. "
+            "Use app authentication or an authenticated reverse proxy.",
+            file=sys.stderr,
+        )
+    if REACHABILITY_ENABLED and REACHABILITY_ALLOW_PRIVATE:
+        print(
+            "Warning: reachability checks allow private/non-global targets. "
+            "Only use this on a trusted, access-controlled deployment.",
+            file=sys.stderr,
+        )
+    if REACHABILITY_ENABLED and REACHABILITY_ALLOW_LOCAL:
+        print(
+            "Warning: reachability checks allow loopback and link-local targets. "
+            "Only use this on a trusted, access-controlled deployment.",
+            file=sys.stderr,
+        )
 
     port = choose_port(args.host, args.port)
     handler = functools.partial(Handler, directory=str(WEB_ROOT))

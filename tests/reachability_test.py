@@ -35,6 +35,9 @@ class ReachabilityTest(unittest.TestCase):
     def setUpClass(cls):
         cls.original_ports = dict(start.REACHABILITY_PORTS)
         cls.original_timeout = start.REACHABILITY_TIMEOUT
+        cls.original_allow_local = start.REACHABILITY_ALLOW_LOCAL
+        cls.original_allow_private = start.REACHABILITY_ALLOW_PRIVATE
+        start.REACHABILITY_ALLOW_LOCAL = True
         cls.temp = tempfile.TemporaryDirectory()
         cert = Path(cls.temp.name) / "cert.pem"
         key = Path(cls.temp.name) / "key.pem"
@@ -84,6 +87,8 @@ class ReachabilityTest(unittest.TestCase):
         cls.temp.cleanup()
         start.REACHABILITY_PORTS = cls.original_ports
         start.REACHABILITY_TIMEOUT = cls.original_timeout
+        start.REACHABILITY_ALLOW_LOCAL = cls.original_allow_local
+        start.REACHABILITY_ALLOW_PRIVATE = cls.original_allow_private
 
     @staticmethod
     def _free_port() -> int:
@@ -113,6 +118,39 @@ class ReachabilityTest(unittest.TestCase):
             {"kind": "pair", "host": "www.example.com", "ip": "192.0.2.1"},
         )
         self.assertIsNone(start.normalize_target_entry({"kind": "hostname", "host": "bad host!"}))
+
+    def test_blocks_local_private_and_metadata_by_default(self):
+        original_local = start.REACHABILITY_ALLOW_LOCAL
+        original_private = start.REACHABILITY_ALLOW_PRIVATE
+        start.REACHABILITY_ALLOW_LOCAL = False
+        start.REACHABILITY_ALLOW_PRIVATE = False
+        try:
+            for value in (
+                "127.0.0.1",
+                "169.254.169.254",
+                "::1",
+                "100.100.100.200",
+                "fd00:ec2::254",
+                "10.0.0.10",
+                "192.168.1.10",
+                "192.0.2.10",
+                "2001:db8::1",
+            ):
+                self.assertTrue(start.is_blocked_address(value), value)
+            self.assertFalse(start.is_blocked_address("192.236.10.20"))
+            results, complete = start.run_reachability([{"kind": "ip", "ip": "127.0.0.1"}], ["http"])
+            self.assertTrue(complete)
+            self.assertFalse(results[0]["alive"])
+            self.assertTrue(results[0]["blocked"])
+
+            start.REACHABILITY_ALLOW_PRIVATE = True
+            self.assertFalse(start.is_blocked_address("10.0.0.10"))
+            self.assertFalse(start.is_blocked_address("192.168.1.10"))
+            self.assertTrue(start.is_blocked_address("127.0.0.1"))
+            self.assertTrue(start.is_blocked_address("169.254.169.254"))
+        finally:
+            start.REACHABILITY_ALLOW_LOCAL = original_local
+            start.REACHABILITY_ALLOW_PRIVATE = original_private
 
     def test_checks_http_https_and_ftp(self):
         checks = ["http", "ftp"]

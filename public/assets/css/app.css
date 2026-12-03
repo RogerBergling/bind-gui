@@ -309,6 +309,7 @@ dialog.modal::backdrop { background: rgba(2, 6, 15, .72); backdrop-filter: blur(
 .scan-check-option small { color: var(--dim); font-size: .68rem; }
 .scan-liveness > small { display: block; margin-top: .5rem; color: var(--dim); font-size: .7rem; line-height: 1.4; }
 .scan-liveness > small.text-danger { color: var(--danger); }
+.scan-liveness > small.text-warn { color: var(--warn); }
 .toast { position: fixed; left: 50%; bottom: 1.4rem; transform: translate(-50%, 1rem); z-index: 90; max-width: min(620px, calc(100vw - 2rem)); padding: .65rem 1rem; border-radius: 9px; border: 1px solid var(--line-strong); background: var(--panel-solid); color: var(--text); font-size: .84rem; box-shadow: 0 16px 50px -20px #000; opacity: 0; pointer-events: none; transition: opacity .18s, transform .18s; }
 .toast.visible { opacity: 1; transform: translate(-50%, 0); }
 .toast[data-tone="ok"] { border-color: color-mix(in srgb, var(--ok) 50%, transparent); }

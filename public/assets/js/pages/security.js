@@ -58,6 +58,8 @@ export function renderSecurity(view) {
     <div class="section-head"><div><span class="eyebrow">Reachability exception</span><h2>Optional target checks</h2></div></div>
     <div class="callout warn">${icon('activity', 18)}<div><strong>Off by default</strong><p>The scan-target exporter can ask the local server to check selected hostnames/IPs on HTTP (80), HTTPS (443), FTP (21) and, when available, ICMP ping. This is disabled unless <code>BIND_WORKBENCH_REACHABILITY=1</code> is set. When enabled, the server receives the target list and makes outbound connections to those targets; it does not receive the imported configuration files.</p></div></div>
     <ul class="security-list">
+      <li>Loopback, link-local, multicast, reserved, private/non-global and common cloud metadata addresses are blocked by default. <code>BIND_WORKBENCH_REACHABILITY_ALLOW_PRIVATE=1</code> enables RFC1918/ULA scanning, and <code>BIND_WORKBENCH_REACHABILITY_ALLOW_LOCAL=1</code> is a broader explicit opt-in for local scanning.</li>
+      <li>Enabling reachability without <code>BIND_WORKBENCH_PASSWORD</code> produces a startup warning and an in-app warning: anyone who can reach the app could use the scanner. Put it behind app authentication or an authenticated reverse proxy.</li>
       <li>The endpoint requires a same-origin request header and JSON content type, validates every target as a hostname, IP or host/IP pair, and limits list size and execution time.</li>
       <li>Only one reachability check runs at a time; results are returned to the browser and are not stored.</li>
       <li>Enabling it gives the container permission to connect to whatever targets you select. Keep the app local or behind authentication and TLS, and review the target list before scanning.</li>
@@ -105,7 +107,9 @@ X-Content-Type-Options: nosniff
 X-Permitted-Cross-Domain-Policies: none
 Cross-Origin-Opener-Policy: same-origin
 Cross-Origin-Resource-Policy: same-origin
-Cache-Control: no-store, no-cache, must-revalidate, max-age=0`, { label: 'HTTP security headers', copy: true })}
+Cache-Control: no-store, no-cache, must-revalidate, max-age=0
+Strict-Transport-Security: max-age=31536000`, { label: 'HTTP security headers', copy: true })}
+    <p class="muted-note">${icon('info', 14)} HSTS is sent only when the server sees <code>X-Forwarded-Proto: https</code> from a TLS-terminating reverse proxy.</p>
     <div class="security-grid">
       <div class="fact">${icon('check', 18)}<div><strong>Non-root image</strong><span>Runs as UID/GID 10001 with no shell login and a read-only root filesystem in Compose.</span></div></div>
       <div class="fact">${icon('check', 18)}<div><strong>All capabilities dropped</strong><span>Compose uses <code>cap_drop: ALL</code> and <code>no-new-privileges</code>.</span></div></div>

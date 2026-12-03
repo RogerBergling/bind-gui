@@ -276,19 +276,27 @@ export function openScanTargetsModal(workspace, model, options = {}) {
       if (!document.body.contains(dialog)) return;
       reachabilityStatus = data;
       if (!data.enabled) {
+        livenessHint.classList.remove('text-warn');
         livenessHint.textContent = 'Server-side checks are disabled. Set BIND_WORKBENCH_REACHABILITY=1 and restart the server.';
         setBusy(false);
         refresh();
         return;
       }
       if (pingNote) pingNote.textContent = data.ping ? 'ICMP' : 'ICMP · unavailable';
-      livenessHint.textContent = data.ping
+      const hint = [];
+      if (!data.appAuth) hint.push('Warning: no app password is set; anyone who can reach this page can run network checks.');
+      hint.push(data.ping
         ? 'Optional. The local server connects directly to these targets. A target is kept only if it answers at least one selected check.'
-        : 'Optional. The local server checks HTTP, HTTPS and FTP. A target is kept only if it answers at least one selected check. ICMP ping is unavailable in this server.';
+        : 'Optional. The local server checks HTTP, HTTPS and FTP. A target is kept only if it answers at least one selected check. ICMP ping is unavailable in this server.');
+      if (!data.allowLocal) hint.push('Loopback, link-local and cloud metadata targets are blocked; set BIND_WORKBENCH_REACHABILITY_ALLOW_LOCAL=1 to allow them.');
+      if (!data.allowLocal && !data.allowPrivate) hint.push('Private and non-global addresses are also blocked; set BIND_WORKBENCH_REACHABILITY_ALLOW_PRIVATE=1 to allow them.');
+      livenessHint.classList.toggle('text-warn', !data.appAuth);
+      livenessHint.textContent = hint.join(' ');
       setBusy(false);
       refresh();
     } catch {
       if (!document.body.contains(dialog)) return;
+      livenessHint.classList.remove('text-warn');
       livenessHint.textContent = 'Reachability service is unavailable. The target export still works without it.';
       checkButton.disabled = true;
     }

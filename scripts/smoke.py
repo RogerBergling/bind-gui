@@ -121,6 +121,15 @@ def run_auth_tests(failures: list[str]) -> None:
             failures.append("Wrong password did not return a generic 401")
         if "Set-Cookie" in headers:
             failures.append("Wrong password returned a session cookie")
+        status, _, _ = auth_request(
+            port,
+            "/api/login",
+            "POST",
+            {"Content-Type": "application/json", "Origin": "https://evil.example"},
+            json.dumps({"password": password}).encode(),
+        )
+        if status != 403:
+            failures.append("Cross-origin login request was not rejected")
 
         status, _, body = auth_request(
             port,
@@ -136,11 +145,15 @@ def run_auth_tests(failures: list[str]) -> None:
             port,
             "/api/login",
             "POST",
-            {"Content-Type": "application/json"},
+            {
+                "Content-Type": "application/json",
+                "Origin": f"http://{HOST}:{port}",
+                "Sec-Fetch-Site": "same-origin",
+            },
             json.dumps({"password": password}).encode(),
         )
         if status != 200:
-            failures.append(f"Correct password returned {status}")
+            failures.append(f"Correct same-origin password returned {status}")
         cookie_header = headers.get("Set-Cookie", "")
         for marker in ["HttpOnly", "SameSite=Strict", "Path=/", "Max-Age="]:
             if marker not in cookie_header:
@@ -266,6 +279,8 @@ def run_reachability_tests(failures: list[str]) -> None:
         data = json.loads(body) if body else {}
         if status != 200 or not data.get("ok") or len(data.get("results", [])) != 1:
             failures.append("reachability endpoint did not return one result")
+        elif not data["results"][0].get("blocked"):
+            failures.append("reachability endpoint did not block a loopback target by default")
         status, _, _ = auth_request(
             port,
             "/api/reachability",
@@ -346,6 +361,14 @@ def main() -> int:
             failures.append("X-Frame-Options is not DENY")
         if headers.get("x-content-type-options") != "nosniff":
             failures.append("X-Content-Type-Options is not nosniff")
+
+        status, https_headers, _ = auth_request(port, "/", headers={"X-Forwarded-Proto": "https"})
+        if status != 200 or "Strict-Transport-Security" not in https_headers:
+            failures.append("HTTPS proxy request did not receive HSTS")
+
+        api_status, _, _ = request_raw(port, "/api/not-a-real-route")
+        if api_status != 404:
+            failures.append("Unknown /api GET route did not return 404")
 
         css = fetch(port, "/assets/css/app.css")
         if css.status != 200:

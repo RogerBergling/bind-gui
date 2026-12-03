@@ -1,6 +1,6 @@
 # BIND Workbench
 
-**Project facts (2026-12-03):** version **1.1.7** · browser SPA + Python 3 standard-library server · Docker/GHCR · tests: `scripts/verify.py`, `scripts/smoke.py`, `tests/reachability_test.py`, `node --test` · MIT licensed.
+**Project facts (2026-12-03):** version **1.1.8** · browser SPA + Python 3 standard-library server · Docker/GHCR · tests: `scripts/verify.py`, `scripts/smoke.py`, `tests/reachability_test.py`, `node --test` · MIT licensed.
 
 **A local-first BIND DNS configuration studio: import, explain, analyze, compare, validate, verify and safely export `named.conf` and zone files — without uploading the configuration anywhere.**
 
@@ -15,7 +15,7 @@ Import → parse → explain → analyze → compare → edit → export
                     opt-in Live DNS / DNSSEC checks (DoH)
 ```
 
-The published container is a static file server with optional password-session endpoints. Parsing, analysis, record inspection, diffing, DNSSEC digest checks, history and export all run in your browser. There is no account system, database, config upload endpoint, analytics script or third-party request — except the opt-in Live DNS queries you explicitly send to Cloudflare, Google or a custom DoH JSON resolver you configure. Configuration data never leaves the tab.
+The published container is a static file server with optional password-session endpoints. Parsing, analysis, record inspection, diffing, DNSSEC digest checks, history and export all run in your browser. There is no account system, database, config upload endpoint, analytics script or third-party request — except the opt-in Live DNS queries you explicitly send to Cloudflare, Google or a custom DoH JSON resolver you configure. Configuration files never leave the tab; the optional reachability checker receives only the selected target hostnames/IPs when it is explicitly enabled.
 
 > **MIT licensed. Use at your own risk.** This is an independent tool, not official BIND or ISC software. Generated exports are annotated source bundles, not a deployment system. Always review the change and validate with the exact BIND binary using `named-checkconf`, `named-checkzone`, `dig`/`delv` and a staged deployment.
 
@@ -118,7 +118,7 @@ BIND_WORKBENCH_REACHABILITY=1
 
 When enabled, the server checks DNS resolution and TCP HTTP (80), HTTPS (443) and FTP (21). ICMP ping is included only when the container has a working `ping` binary and the required network capability; the default image drops all capabilities and has no working ICMP path, so the Ping option is shown as unavailable. The browser sends the target hostnames and IPs to this local endpoint, and the server makes outbound connections to them from the container's network namespace, so the container must be able to reach those targets. Configuration files are still never uploaded or stored.
 
-This endpoint is disabled by default. Treat enabling it as granting the container permission to connect to whatever targets you select, and keep the app on localhost or behind authentication and TLS. The endpoint uses a same-origin request header, a JSON content type, target validation, a fixed timeout, a bounded worker pool and a one-check-at-a-time limit.
+This endpoint is disabled by default. Treat enabling it as granting the container permission to connect to whatever targets you select, and keep the app on localhost or behind authentication and TLS. The endpoint uses a same-origin request header, a JSON content type, target validation, a fixed timeout, a bounded worker pool and a one-check-at-a-time limit. By default loopback, link-local, multicast, reserved, private/non-global and common cloud metadata addresses are blocked. Set `BIND_WORKBENCH_REACHABILITY_ALLOW_PRIVATE=1` for RFC1918/ULA networks and `BIND_WORKBENCH_REACHABILITY_ALLOW_LOCAL=1` only if scanning loopback/link-local services is intentional. Enabling reachability without `BIND_WORKBENCH_PASSWORD` prints a startup warning because anyone who can reach the app could then use the scanner.
 
 If ping must work, build an image that includes `iputils` and add `NET_RAW` to the container. That weakens the default security posture; HTTP, HTTPS and FTP checks do not need it.
 
@@ -551,9 +551,10 @@ X-Permitted-Cross-Domain-Policies: none
 Cross-Origin-Opener-Policy: same-origin
 Cross-Origin-Resource-Policy: same-origin
 Cache-Control: no-store, no-cache, must-revalidate, max-age=0
+Strict-Transport-Security: max-age=31536000
 ```
 
-The static handler supports `GET`/`HEAD`, blocks directory indexes and keeps resolved paths inside `public/`.
+`Strict-Transport-Security` is emitted only when the server sees `X-Forwarded-Proto: https`, so it is set by the TLS-terminating reverse proxy path rather than on plain local HTTP. The static handler supports `GET`/`HEAD`, blocks directory indexes and keeps resolved paths inside `public/`.
 
 ---
 

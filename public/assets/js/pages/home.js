@@ -141,7 +141,7 @@ export async function renderHome(view) {
       <div class="privacy-banner-icon">${icon('shield', 22)}</div>
       <div>
         <strong>Local-first by architecture, not by promise.</strong>
-        <p>The container serves static files and an optional password-session API. It never receives configuration data. Parsing, analysis, diffing, history and export run in this tab. Live DNS uses only the curated DoH endpoints you enable.</p>
+        <p>The container serves static files and an optional password-session API. It never receives configuration files. Parsing, analysis, diffing, history and export run in this tab. The optional reachability checker receives only selected target hostnames/IPs. Live DNS uses only the curated DoH endpoints you enable.</p>
       </div>
       <a class="btn btn-sm" href="#/security">Security model</a>
     </div>
