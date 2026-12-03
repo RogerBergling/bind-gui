@@ -302,6 +302,98 @@ def run_reachability_tests(failures: list[str]) -> None:
             process.kill()
 
 
+def run_scan_password_tests(failures: list[str]) -> None:
+    port = free_port()
+    scan_password = "scan password for smoke test"
+    env = {
+        **os.environ,
+        "BIND_WORKBENCH_ENV_FILE": os.devnull,
+        "BIND_WORKBENCH_REACHABILITY": "1",
+        "BIND_WORKBENCH_SCAN_PASSWORD": scan_password,
+    }
+    env.pop("BIND_WORKBENCH_PASSWORD", None)
+    env.pop("BIND_WORKBENCH_UPLOAD_PASSWORD", None)
+    process = subprocess.Popen(
+        [sys.executable, str(ROOT / "start.py"), "--host", HOST, "--port", str(port), "--no-browser"],
+        cwd=str(ROOT),
+        env=env,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    try:
+        wait_for(port)
+        status, _, body = auth_request(port, "/api/reachability-status")
+        data = json.loads(body)
+        if not data.get("scanRequired") or data.get("scanAuthenticated"):
+            failures.append("scan status did not report a locked scan password")
+        status, _, body = auth_request(
+            port,
+            "/api/reachability",
+            "POST",
+            {
+                "Content-Type": "application/json",
+                "X-Bind-Reachability": "1",
+                "Origin": f"http://{HOST}:{port}",
+            },
+            json.dumps({"checks": ["http"], "targets": [{"kind": "ip", "ip": "127.0.0.1"}]}).encode(),
+        )
+        if status != 401 or b'"scanRequired":true' not in body:
+            failures.append("locked reachability endpoint did not demand the scan password")
+        status, _, _ = auth_request(
+            port,
+            "/api/scan-auth",
+            "POST",
+            {"Origin": "https://evil.example", "X-Bind-Scan-Password": scan_password},
+        )
+        if status != 403:
+            failures.append("cross-origin scan unlock was not rejected")
+        status, _, body = auth_request(
+            port,
+            "/api/scan-auth",
+            "POST",
+            {"Origin": f"http://{HOST}:{port}", "X-Bind-Scan-Password": "wrong"},
+        )
+        if status != 401:
+            failures.append("wrong scan password did not return 401")
+        status, headers, body = auth_request(
+            port,
+            "/api/scan-auth",
+            "POST",
+            {"Origin": f"http://{HOST}:{port}", "X-Bind-Scan-Password": scan_password},
+        )
+        if status != 200:
+            failures.append("correct scan password was rejected")
+        cookie_header = headers.get("Set-Cookie", "")
+        if "bind_workbench_scan=" not in cookie_header or "HttpOnly" not in cookie_header:
+            failures.append("scan unlock did not set an HttpOnly scan cookie")
+        cookie = cookie_header.split(";", 1)[0]
+        status, _, body = auth_request(port, "/api/reachability-status", headers={"Cookie": cookie})
+        data = json.loads(body)
+        if not data.get("scanAuthenticated"):
+            failures.append("scan status did not show an authenticated scan session")
+        status, _, body = auth_request(
+            port,
+            "/api/reachability",
+            "POST",
+            {
+                "Content-Type": "application/json",
+                "X-Bind-Reachability": "1",
+                "Origin": f"http://{HOST}:{port}",
+                "Cookie": cookie,
+            },
+            json.dumps({"checks": ["http"], "targets": [{"kind": "ip", "ip": "127.0.0.1"}]}).encode(),
+        )
+        data = json.loads(body) if body else {}
+        if status != 200 or not data.get("ok") or len(data.get("results", [])) != 1:
+            failures.append("authenticated scan session could not use reachability")
+    finally:
+        process.terminate()
+        try:
+            process.wait(timeout=3)
+        except subprocess.TimeoutExpired:
+            process.kill()
+
+
 def main() -> int:
     port = free_port()
     outside = Path(tempfile.mkdtemp(prefix="bind-smoke-"))
@@ -442,6 +534,7 @@ def main() -> int:
         run_auth_tests(failures)
         run_env_permission_test(failures)
         run_reachability_tests(failures)
+        run_scan_password_tests(failures)
     finally:
         process.terminate()
         try:
@@ -461,7 +554,7 @@ def main() -> int:
         for failure in failures:
             print(f"  error: {failure}")
         return 1
-    print("  headers, MIME types, routing, containment, malformed requests, .env permissions, password gate and optional reachability API: OK")
+    print("  headers, MIME types, routing, containment, malformed requests, .env permissions, password gate, scan-password gate and optional reachability API: OK")
     return 0
 
 

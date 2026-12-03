@@ -310,6 +310,11 @@ dialog.modal::backdrop { background: rgba(2, 6, 15, .72); backdrop-filter: blur(
 .scan-liveness > small { display: block; margin-top: .5rem; color: var(--dim); font-size: .7rem; line-height: 1.4; }
 .scan-liveness > small.text-danger { color: var(--danger); }
 .scan-liveness > small.text-warn { color: var(--warn); }
+.scan-unlock { display: flex; align-items: center; gap: .45rem; flex-wrap: wrap; margin-top: .55rem; }
+.scan-unlock[hidden] { display: none; }
+.scan-unlock input { flex: 1 1 180px; min-width: 0; background: var(--bg-soft); border: 1px solid var(--line-strong); border-radius: 8px; padding: .42rem .55rem; color: var(--text); font-size: .8rem; }
+.scan-unlock input:focus { border-color: var(--accent); outline: 2px solid color-mix(in srgb, var(--accent) 30%, transparent); outline-offset: 0; }
+.scan-unlock-error { flex-basis: 100%; color: var(--danger); font-size: .72rem; }
 .toast { position: fixed; left: 50%; bottom: 1.4rem; transform: translate(-50%, 1rem); z-index: 90; max-width: min(620px, calc(100vw - 2rem)); padding: .65rem 1rem; border-radius: 9px; border: 1px solid var(--line-strong); background: var(--panel-solid); color: var(--text); font-size: .84rem; box-shadow: 0 16px 50px -20px #000; opacity: 0; pointer-events: none; transition: opacity .18s, transform .18s; }
 .toast.visible { opacity: 1; transform: translate(-50%, 0); }
 .toast[data-tone="ok"] { border-color: color-mix(in srgb, var(--ok) 50%, transparent); }

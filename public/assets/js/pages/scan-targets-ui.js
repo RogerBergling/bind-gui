@@ -107,6 +107,11 @@ export function openScanTargetsModal(workspace, model, options = {}) {
         <label class="scan-check-option"><input type="checkbox" data-scan-check="ftp" checked disabled><span>FTP <small>:21</small></span></label>
         <label class="scan-check-option"><input type="checkbox" data-scan-check="ping" disabled><span>Ping <small id="scan-ping-note">ICMP</small></span></label>
       </div>
+      <div class="scan-unlock" id="scan-unlock" hidden>
+        <input id="scan-password" type="password" autocomplete="current-password" spellcheck="false" placeholder="Scan password" aria-label="Scan password">
+        <button class="btn btn-sm" type="button" id="scan-unlock-submit">${icon('lock', 14)} Unlock scan</button>
+        <span class="scan-unlock-error" id="scan-unlock-error" role="alert" hidden></span>
+      </div>
       <small id="scan-liveness-hint">Optional. The local server connects directly to the targets; results filter this download only.</small>
     </div>
     <div class="callout info">${icon('info', 18)}<div><strong>Review before scanning</strong><p>Targets come only from the selected zone files. Private, internal and third-party addresses are exported exactly as written. No DNS lookups are performed unless you run the optional reachability check.</p></div></div>`,
@@ -129,6 +134,10 @@ export function openScanTargetsModal(workspace, model, options = {}) {
   const livenessStatus = dialog.querySelector('#scan-liveness-status');
   const livenessHint = dialog.querySelector('#scan-liveness-hint');
   const pingNote = dialog.querySelector('#scan-ping-note');
+  const scanUnlock = dialog.querySelector('#scan-unlock');
+  const scanPasswordInput = dialog.querySelector('#scan-password');
+  const scanUnlockButton = dialog.querySelector('#scan-unlock-submit');
+  const scanUnlockError = dialog.querySelector('#scan-unlock-error');
   const preview = dialog.querySelector('#scan-preview');
   const previewCount = dialog.querySelector('#scan-preview-count');
   const countNodes = {
@@ -138,6 +147,7 @@ export function openScanTargetsModal(workspace, model, options = {}) {
     lines: dialog.querySelector('[data-scan-count="lines"]'),
   };
   const checkButtonLabel = checkButton.innerHTML;
+  const scanUnlockLabel = scanUnlockButton.innerHTML;
 
   let reachabilityStatus = { enabled: false };
   let currentResult = null;
@@ -265,7 +275,64 @@ export function openScanTargetsModal(workspace, model, options = {}) {
     }
     checkButton.disabled = busy || !reachabilityStatus.enabled;
     clearButton.disabled = busy;
+    scanPasswordInput.disabled = busy;
+    scanUnlockButton.disabled = busy;
     downloadButton.disabled = busy || currentExportLines.length === 0;
+  }
+
+  function showScanUnlock(message = '') {
+    scanUnlock.hidden = false;
+    scanUnlockError.textContent = message;
+    scanUnlockError.hidden = !message;
+    setTimeout(() => scanPasswordInput.focus(), 30);
+  }
+
+  function hideScanUnlock() {
+    scanUnlock.hidden = true;
+    scanUnlockError.hidden = true;
+    scanUnlockError.textContent = '';
+  }
+
+  async function unlockScan() {
+    const password = scanPasswordInput.value;
+    if (!password) {
+      showScanUnlock('Enter the scan password.');
+      return;
+    }
+    scanUnlockButton.disabled = true;
+    scanUnlockButton.textContent = 'Checking…';
+    scanUnlockError.hidden = true;
+    try {
+      const response = await fetch('/api/scan-auth', {
+        method: 'POST',
+        credentials: 'same-origin',
+        cache: 'no-store',
+        headers: { 'X-Bind-Scan-Password': password },
+      });
+      let data = {};
+      try {
+        data = await response.json();
+      } catch {
+        /* keep the status-code message */
+      }
+      if (response.ok && data.ok) {
+        reachabilityStatus.scanAuthenticated = true;
+        scanPasswordInput.value = '';
+        hideScanUnlock();
+        toast('Scan password accepted for this browser session.', 'ok');
+        await runCheck();
+        return;
+      }
+      if (response.status === 429) showScanUnlock(data.error || 'Too many attempts. Wait a minute and try again.');
+      else if (response.status === 401) showScanUnlock('Invalid scan password.');
+      else showScanUnlock(data.error || `Scan unlock failed (HTTP ${response.status}).`);
+      scanPasswordInput.select();
+    } catch {
+      showScanUnlock('Could not reach the server to verify the scan password.');
+    } finally {
+      scanUnlockButton.disabled = false;
+      scanUnlockButton.innerHTML = scanUnlockLabel;
+    }
   }
 
   async function loadReachabilityStatus() {
@@ -276,6 +343,7 @@ export function openScanTargetsModal(workspace, model, options = {}) {
       if (!document.body.contains(dialog)) return;
       reachabilityStatus = data;
       if (!data.enabled) {
+        hideScanUnlock();
         livenessHint.classList.remove('text-warn');
         livenessHint.textContent = 'Server-side checks are disabled. Set BIND_WORKBENCH_REACHABILITY=1 and restart the server.';
         setBusy(false);
@@ -284,14 +352,17 @@ export function openScanTargetsModal(workspace, model, options = {}) {
       }
       if (pingNote) pingNote.textContent = data.ping ? 'ICMP' : 'ICMP · unavailable';
       const hint = [];
-      if (!data.appAuth) hint.push('Warning: no app password is set; anyone who can reach this page can run network checks.');
+      if (!data.appAuth && !data.scanRequired) hint.push('Warning: no app or scan password is set; anyone who can reach this page can run network checks.');
+      if (data.scanRequired && !data.scanAuthenticated) hint.push('Scan password required. Click Check targets to unlock.');
+      if (data.scanRequired && data.scanAuthenticated) hint.push('Scan password accepted for this browser session.');
       hint.push(data.ping
         ? 'Optional. The local server connects directly to these targets. A target is kept only if it answers at least one selected check.'
         : 'Optional. The local server checks HTTP, HTTPS and FTP. A target is kept only if it answers at least one selected check. ICMP ping is unavailable in this server.');
       if (!data.allowLocal) hint.push('Loopback, link-local and cloud metadata targets are blocked; set BIND_WORKBENCH_REACHABILITY_ALLOW_LOCAL=1 to allow them.');
       if (!data.allowLocal && !data.allowPrivate) hint.push('Private and non-global addresses are also blocked; set BIND_WORKBENCH_REACHABILITY_ALLOW_PRIVATE=1 to allow them.');
-      livenessHint.classList.toggle('text-warn', !data.appAuth);
+      livenessHint.classList.toggle('text-warn', !data.appAuth && !data.scanRequired);
       livenessHint.textContent = hint.join(' ');
+      if (!data.scanRequired || data.scanAuthenticated) hideScanUnlock();
       setBusy(false);
       refresh();
     } catch {
@@ -304,6 +375,11 @@ export function openScanTargetsModal(workspace, model, options = {}) {
 
   async function runCheck() {
     if (checking || !reachabilityStatus.enabled || !currentResult?.entries?.length) return;
+    if (reachabilityStatus.scanRequired && !reachabilityStatus.scanAuthenticated) {
+      showScanUnlock('Enter the scan password to run network checks.');
+      toast('Scan password required.', 'warn');
+      return;
+    }
     const checks = checkInputs
       .filter((input) => input.checked && !input.disabled)
       .map((input) => input.dataset.scanCheck);
@@ -342,6 +418,11 @@ export function openScanTargetsModal(workspace, model, options = {}) {
           body: JSON.stringify({ checks, targets: batch }),
         });
         const data = await response.json().catch(() => ({}));
+        if (response.status === 401 && data.scanRequired) {
+          reachabilityStatus.scanAuthenticated = false;
+          showScanUnlock(data.error || 'Scan password required.');
+          throw new Error(data.error || 'Scan password required.');
+        }
         if (!response.ok || !data.ok) throw new Error(data.error || `Reachability check failed (HTTP ${response.status}).`);
         if (!Array.isArray(data.results) || data.results.length !== batch.length) {
           throw new Error('The server returned an incomplete result.');
@@ -402,6 +483,13 @@ export function openScanTargetsModal(workspace, model, options = {}) {
     });
   });
   checkButton.addEventListener('click', runCheck);
+  scanUnlockButton.addEventListener('click', unlockScan);
+  scanPasswordInput.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      unlockScan();
+    }
+  });
   clearButton.addEventListener('click', () => {
     liveness = null;
     refresh();

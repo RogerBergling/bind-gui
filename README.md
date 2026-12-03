@@ -1,6 +1,6 @@
 # BIND Workbench
 
-**Project facts (2026-12-03):** version **1.1.8** · browser SPA + Python 3 standard-library server · Docker/GHCR · tests: `scripts/verify.py`, `scripts/smoke.py`, `tests/reachability_test.py`, `node --test` · MIT licensed.
+**Project facts (2026-12-03):** version **1.1.9** · browser SPA + Python 3 standard-library server · Docker/GHCR · tests: `scripts/verify.py`, `scripts/smoke.py`, `tests/reachability_test.py`, `node --test` · MIT licensed.
 
 **A local-first BIND DNS configuration studio: import, explain, analyze, compare, validate, verify and safely export `named.conf` and zone files — without uploading the configuration anywhere.**
 
@@ -118,7 +118,15 @@ BIND_WORKBENCH_REACHABILITY=1
 
 When enabled, the server checks DNS resolution and TCP HTTP (80), HTTPS (443) and FTP (21). ICMP ping is included only when the container has a working `ping` binary and the required network capability; the default image drops all capabilities and has no working ICMP path, so the Ping option is shown as unavailable. The browser sends the target hostnames and IPs to this local endpoint, and the server makes outbound connections to them from the container's network namespace, so the container must be able to reach those targets. Configuration files are still never uploaded or stored.
 
-This endpoint is disabled by default. Treat enabling it as granting the container permission to connect to whatever targets you select, and keep the app on localhost or behind authentication and TLS. The endpoint uses a same-origin request header, a JSON content type, target validation, a fixed timeout, a bounded worker pool and a one-check-at-a-time limit. By default loopback, link-local, multicast, reserved, private/non-global and common cloud metadata addresses are blocked. Set `BIND_WORKBENCH_REACHABILITY_ALLOW_PRIVATE=1` for RFC1918/ULA networks and `BIND_WORKBENCH_REACHABILITY_ALLOW_LOCAL=1` only if scanning loopback/link-local services is intentional. Enabling reachability without `BIND_WORKBENCH_PASSWORD` prints a startup warning because anyone who can reach the app could then use the scanner.
+A dedicated scan password can gate only the network-check action, leaving import, browsing and export usable without it:
+
+```text
+BIND_WORKBENCH_SCAN_PASSWORD=a-long-random-value
+```
+
+The browser prompts for this password the first time you press **Check targets** in a session. A successful check sets a short-lived `HttpOnly`, `SameSite=Strict` scan cookie; the password itself is not stored in JavaScript or localStorage. If `BIND_WORKBENCH_SCAN_PASSWORD` is empty, scans fall back to the app login/session when `BIND_WORKBENCH_PASSWORD` is set; if both are empty, the scanner is open and the server prints a warning.
+
+This endpoint is disabled by default. Treat enabling it as granting the container permission to connect to whatever targets you select, and keep the app on localhost or behind authentication and TLS. The endpoint uses a same-origin request header, a JSON content type, target validation, a fixed timeout, a bounded worker pool and a one-check-at-a-time limit. By default loopback, link-local, multicast, reserved, private/non-global and common cloud metadata addresses are blocked. Set `BIND_WORKBENCH_REACHABILITY_ALLOW_PRIVATE=1` for RFC1918/ULA networks and `BIND_WORKBENCH_REACHABILITY_ALLOW_LOCAL=1` only if scanning loopback/link-local services is intentional. Enabling reachability without `BIND_WORKBENCH_PASSWORD` or `BIND_WORKBENCH_SCAN_PASSWORD` prints a startup warning because anyone who can reach the app could then use the scanner.
 
 If ping must work, build an image that includes `iputils` and add `NET_RAW` to the container. That weakens the default security posture; HTTP, HTTPS and FTP checks do not need it.
 
@@ -316,9 +324,9 @@ Server / container
   optional reachability checks (off unless BIND_WORKBENCH_REACHABILITY=1)
 ```
 
-- The container runs a Python stdlib static server. It has no config API, database, write path or configuration storage. The optional password gates add only `/api/auth-status`, `/api/login`, `/api/logout`, `/api/upload-status` and `/api/upload-auth`: session and import-password checks, never configuration data. The optional `/api/reachability-status` and `/api/reachability` endpoints receive only selected target hostnames/IPs when reachability is explicitly enabled; they never receive configuration files.
+- The container runs a Python stdlib static server. It has no config API, database, write path or configuration storage. The optional password gates add only `/api/auth-status`, `/api/login`, `/api/logout`, `/api/upload-status`, `/api/upload-auth` and `/api/scan-auth`: session, import-password and scan-password checks, never configuration data. The optional `/api/reachability-status` and `/api/reachability` endpoints receive only selected target hostnames/IPs when reachability is explicitly enabled; they never receive configuration files.
 - Imported configs are read by the browser and serialized into `localStorage` only when you import, edit or save.
-- The app fetches `/version.json` for build metadata. When a password is configured, `/api/auth-status`, `/api/login`, `/api/logout`, `/api/upload-status` and `/api/upload-auth` handle only the session/import-password checks. Live DNS fetches go to the selected DoH endpoint after opt-in: Cloudflare, Google or a custom HTTPS URL stored in localStorage. Reachability checks stay on the local server and are disabled unless `BIND_WORKBENCH_REACHABILITY=1`.
+- The app fetches `/version.json` for build metadata. When a password is configured, `/api/auth-status`, `/api/login`, `/api/logout`, `/api/upload-status`, `/api/upload-auth` and `/api/scan-auth` handle only the session/import-password/scan-password checks. Live DNS fetches go to the selected DoH endpoint after opt-in: Cloudflare, Google or a custom HTTPS URL stored in localStorage. Reachability checks stay on the local server and are disabled unless `BIND_WORKBENCH_REACHABILITY=1`.
 - No external fonts, CDNs, analytics, crash reporting or advertising.
 - Strict CSP, `frame-ancestors 'none'`, `no-referrer`, `nosniff`, COOP/CORP and `no-store` caching.
 - The Docker image runs as a non-root user, read-only, with all capabilities dropped and `no-new-privileges` in the included Compose file.

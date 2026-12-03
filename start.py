@@ -10,6 +10,7 @@ only the target hostnames/IPs the operator explicitly selects.
 Optional password protection:
     BIND_WORKBENCH_PASSWORD=... python3 start.py
     BIND_WORKBENCH_UPLOAD_PASSWORD=... python3 start.py
+    BIND_WORKBENCH_SCAN_PASSWORD=... python3 start.py   # scan-only password
 
 Optional server-side reachability checks for scan-target exports:
     BIND_WORKBENCH_REACHABILITY=1 python3 start.py
@@ -141,6 +142,14 @@ REACHABILITY_MAX_RESOLVED = 4
 REACHABILITY_BODY_LIMIT = 64 * 1024
 REACHABILITY_CHECKS = ("http", "https", "ftp", "ping")
 REACHABILITY_PORTS = {"http": 80, "https": 443, "ftp": 21}
+SCAN_PASSWORD_ENV = "BIND_WORKBENCH_SCAN_PASSWORD"
+SCAN_PASSWORD = os.environ.get(SCAN_PASSWORD_ENV, "")
+SCAN_AUTH_ENABLED = bool(SCAN_PASSWORD)
+SCAN_COOKIE = "bind_workbench_scan"
+SCAN_TTL_SECONDS = 3600
+SCAN_SESSIONS: dict[str, float] = {}
+SCAN_SESSIONS_LOCK = threading.Lock()
+SCAN_FAILURES: dict[str, list[float]] = {}
 PING_BINARY = shutil.which("ping")
 
 
@@ -230,6 +239,14 @@ def _prune_sessions(now: float | None = None) -> None:
             SESSIONS.pop(token, None)
 
 
+def _prune_scan_sessions(now: float | None = None) -> None:
+    current = time.time() if now is None else now
+    with SCAN_SESSIONS_LOCK:
+        expired = [token for token, expiry in SCAN_SESSIONS.items() if expiry <= current]
+        for token in expired:
+            SCAN_SESSIONS.pop(token, None)
+
+
 def _trim_failure_map(mapping: dict[str, list[float]], now: float) -> None:
     """Bound per-IP failure state so many source addresses cannot grow it forever."""
     if len(mapping) <= FAILURE_IP_LIMIT:
@@ -246,7 +263,7 @@ def _trim_failure_map(mapping: dict[str, list[float]], now: float) -> None:
 HOSTNAME_LABEL = re.compile(r"^[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9_])?$")
 
 
-def reachability_status() -> dict:
+def reachability_status(scan_authenticated: bool = False) -> dict:
     return {
         "enabled": REACHABILITY_ENABLED,
         "checks": ["http", "https", "ftp"],
@@ -254,6 +271,8 @@ def reachability_status() -> dict:
         "allowLocal": REACHABILITY_ALLOW_LOCAL,
         "allowPrivate": REACHABILITY_ALLOW_PRIVATE,
         "appAuth": AUTH_ENABLED,
+        "scanRequired": SCAN_AUTH_ENABLED,
+        "scanAuthenticated": scan_authenticated,
         "maxTargets": REACHABILITY_MAX_TARGETS,
         "timeoutSeconds": REACHABILITY_TIMEOUT,
         "deadlineSeconds": REACHABILITY_DEADLINE_SECONDS,
@@ -813,6 +832,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         if AUTH_ENABLED and not self._authenticated():
             self._send_json(401, {"ok": False, "error": "Authentication required."})
             return
+        if not self._scan_authenticated():
+            self._send_json(401, {"ok": False, "scanRequired": True, "error": "Scan password required."})
+            return
         if self.headers.get("X-Bind-Reachability") != "1":
             self._send_json(403, {"ok": False, "error": "Missing reachability request header."})
             return
@@ -885,6 +907,99 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             self._send_json(500, {"ok": False, "error": "The reachability check failed."})
         finally:
             REACHABILITY_SLOT.release()
+
+    def _scan_token(self) -> str:
+        return self._cookies().get(SCAN_COOKIE, "")
+
+    def _scan_authenticated(self) -> bool:
+        if not SCAN_AUTH_ENABLED:
+            return True
+        token = self._scan_token()
+        if not token:
+            return False
+        now = time.time()
+        _prune_scan_sessions(now)
+        with SCAN_SESSIONS_LOCK:
+            expiry = SCAN_SESSIONS.get(token)
+            if expiry is None or expiry <= now:
+                SCAN_SESSIONS.pop(token, None)
+                return False
+            return True
+
+    def _scan_cookie_header(self, token: str) -> str:
+        parts = [
+            f"{SCAN_COOKIE}={token}",
+            "HttpOnly",
+            "SameSite=Strict",
+            "Path=/",
+            f"Max-Age={SCAN_TTL_SECONDS}",
+        ]
+        if self._is_https():
+            parts.append("Secure")
+        return "; ".join(parts)
+
+    def _clear_scan_cookie_header(self) -> str:
+        parts = [f"{SCAN_COOKIE}=", "HttpOnly", "SameSite=Strict", "Path=/", "Max-Age=0"]
+        if self._is_https():
+            parts.append("Secure")
+        return "; ".join(parts)
+
+    def _scan_rate_limited(self) -> bool:
+        ip = self._client_ip()
+        now = time.time()
+        with FAILURES_LOCK:
+            failures = [stamp for stamp in SCAN_FAILURES.get(ip, []) if now - stamp < LOGIN_FAILURE_WINDOW]
+            if failures:
+                SCAN_FAILURES[ip] = failures
+            else:
+                SCAN_FAILURES.pop(ip, None)
+            return len(failures) >= LOGIN_FAILURE_LIMIT
+
+    def _record_scan_failure(self) -> None:
+        ip = self._client_ip()
+        now = time.time()
+        with FAILURES_LOCK:
+            failures = [stamp for stamp in SCAN_FAILURES.get(ip, []) if now - stamp < LOGIN_FAILURE_WINDOW]
+            failures.append(now)
+            SCAN_FAILURES[ip] = failures[-LOGIN_FAILURE_LIMIT:]
+            _trim_failure_map(SCAN_FAILURES, now)
+
+    def _clear_scan_failures(self) -> None:
+        with FAILURES_LOCK:
+            SCAN_FAILURES.pop(self._client_ip(), None)
+
+    def _handle_scan_auth(self) -> None:
+        if not self._same_origin_request():
+            self._send_json(403, {"ok": False, "error": "Cross-origin scan checks are not allowed."})
+            return
+        if AUTH_ENABLED and not self._authenticated():
+            self._send_json(401, {"ok": False, "error": "Authentication required."})
+            return
+        if not SCAN_AUTH_ENABLED:
+            self._send_json(200, {"ok": True})
+            return
+        if self._scan_rate_limited():
+            self._send_json(429, {"ok": False, "error": "Too many scan password attempts. Wait a minute and try again."})
+            return
+        provided = self.headers.get("X-Bind-Scan-Password", "")
+        if not provided or not hmac.compare_digest(provided.encode("utf-8"), SCAN_PASSWORD.encode("utf-8")):
+            self._record_scan_failure()
+            self._send_json(401, {"ok": False, "error": "Invalid scan password."})
+            return
+        token = secrets.token_urlsafe(32)
+        now = time.time()
+        _prune_scan_sessions(now)
+        with SCAN_SESSIONS_LOCK:
+            if len(SCAN_SESSIONS) >= MAX_SESSIONS:
+                oldest = min(SCAN_SESSIONS, key=SCAN_SESSIONS.get)
+                SCAN_SESSIONS.pop(oldest, None)
+            SCAN_SESSIONS[token] = now + SCAN_TTL_SECONDS
+        self._clear_scan_failures()
+        self._send_json(
+            200,
+            {"ok": True, "expiresIn": SCAN_TTL_SECONDS},
+            [("Set-Cookie", self._scan_cookie_header(token))],
+        )
 
     def _handle_upload_auth(self) -> None:
         if not self._same_origin_request():
@@ -977,6 +1092,10 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         if token:
             with SESSIONS_LOCK:
                 SESSIONS.pop(token, None)
+        scan_token = self._scan_token()
+        if scan_token:
+            with SCAN_SESSIONS_LOCK:
+                SCAN_SESSIONS.pop(scan_token, None)
         self.send_response(200)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", "2")
@@ -984,6 +1103,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         if self._is_https():
             parts.append("Secure")
         self.send_header("Set-Cookie", "; ".join(parts))
+        self.send_header("Set-Cookie", self._clear_scan_cookie_header())
         self.end_headers()
         if self.command != "HEAD":
             with contextlib.suppress(BrokenPipeError, ConnectionResetError):
@@ -1009,7 +1129,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             if AUTH_ENABLED and not self._authenticated():
                 self._send_json(401, {"ok": False, "error": "Authentication required."})
             else:
-                self._send_json(200, reachability_status())
+                self._send_json(200, reachability_status(self._scan_authenticated()))
             return False
         if path in ("/login", "/login.html"):
             if AUTH_ENABLED:
@@ -1061,6 +1181,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         if path == "/api/reachability":
             self._handle_reachability()
             return
+        if path == "/api/scan-auth":
+            self._handle_scan_auth()
+            return
         self._send_json(404, {"ok": False, "error": "Not found."})
 
     def log_message(self, fmt: str, *args) -> None:
@@ -1105,11 +1228,13 @@ def main() -> int:
         return 1
     if AUTH_ENABLED and len(AUTH_PASSWORD) < 12:
         print("Warning: BIND_WORKBENCH_PASSWORD is shorter than 12 characters.", file=sys.stderr)
-    if REACHABILITY_ENABLED and not AUTH_ENABLED:
+    if SCAN_AUTH_ENABLED and len(SCAN_PASSWORD) < 12:
+        print("Warning: BIND_WORKBENCH_SCAN_PASSWORD is shorter than 12 characters.", file=sys.stderr)
+    if REACHABILITY_ENABLED and not AUTH_ENABLED and not SCAN_AUTH_ENABLED:
         print(
-            "Warning: reachability checks are enabled without BIND_WORKBENCH_PASSWORD. "
-            "Anyone who can reach this app can make the server connect to scan targets. "
-            "Use app authentication or an authenticated reverse proxy.",
+            "Warning: reachability checks are enabled without BIND_WORKBENCH_PASSWORD or "
+            "BIND_WORKBENCH_SCAN_PASSWORD. Anyone who can reach this app can make the server "
+            "connect to scan targets. Set a scan password or use app authentication.",
             file=sys.stderr,
         )
     if REACHABILITY_ENABLED and REACHABILITY_ALLOW_PRIVATE:
@@ -1144,6 +1269,7 @@ def main() -> int:
     print(f"  Env file: {ENV_FILE if ENV_FILE.exists() else 'not present (optional)'}")
     print(f"  Auth    : {'password required (BIND_WORKBENCH_PASSWORD set)' if AUTH_ENABLED else 'disabled (local/default)'}")
     print(f"  Upload  : {'password required' if UPLOAD_AUTH_ENABLED else 'no import password'}")
+    print(f"  Scan    : {'password required' if SCAN_AUTH_ENABLED else 'no scan password'}")
     print("  Privacy : configs stay in your browser; live DNS is opt-in")
     print("  Stop    : Ctrl+C")
     print()
