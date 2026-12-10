@@ -1,6 +1,6 @@
-> **Live demos and hosted apps:** <https://blog.bergling.net/apps/>
-
 # BIND Workbench
+
+> **Live demos and hosted apps:** <https://blog.bergling.net/apps/>
 
 **Project facts (2026-12-03):** version **1.1.9** · browser SPA + Python 3 standard-library server · Docker/GHCR · tests: `scripts/verify.py`, `scripts/smoke.py`, `tests/reachability_test.py`, `node --test` · MIT licensed.
 
@@ -20,6 +20,48 @@ Import → parse → explain → analyze → compare → edit → export
 The published container is a static file server with optional password-session endpoints. Parsing, analysis, record inspection, diffing, DNSSEC digest checks, history and export all run in your browser. There is no account system, database, config upload endpoint, analytics script or third-party request — except the opt-in Live DNS queries you explicitly send to Cloudflare, Google or a custom DoH JSON resolver you configure. Configuration files never leave the tab; the optional reachability checker receives only the selected target hostnames/IPs when it is explicitly enabled.
 
 > **MIT licensed. Use at your own risk.** This is an independent tool, not official BIND or ISC software. Generated exports are annotated source bundles, not a deployment system. Always review the change and validate with the exact BIND binary using `named-checkconf`, `named-checkzone`, `dig`/`delv` and a staged deployment.
+
+<img src="docs/bind-gui.svg" alt="BIND Workbench icon" width="96" height="96">
+
+[![blog.bergling.net](https://img.shields.io/badge/blog-blog.bergling.net-21759b?logo=wordpress&logoColor=white)](https://blog.bergling.net)
+
+---
+
+## Screenshots
+
+| Home (dark, 1.1.3 capture) | Workbench |
+| --- | --- |
+| [![Home](docs/screenshots/home.png)](docs/screenshots/home.png) | [![Workbench](docs/screenshots/workbench.png)](docs/screenshots/workbench.png) |
+
+The dark home capture shows the 1.1.3 build badge; `home-light.png` below shows
+1.1.4. The layout is otherwise current. Regenerate the dark capture when a
+browser is available.
+
+| Analyze | Zones |
+| --- | --- |
+| [![Analysis](docs/screenshots/analyze.png)](docs/screenshots/analyze.png) | [![Zones](docs/screenshots/zones.png)](docs/screenshots/zones.png) |
+
+| Live DNS | DNSSEC chain |
+| --- | --- |
+| [![Live DNS](docs/screenshots/live.png)](docs/screenshots/live.png) | [![DNSSEC chain](docs/screenshots/dnssec.png)](docs/screenshots/dnssec.png) |
+
+| DNSSEC audit (NSEC3PARAM + RRSIG) | Password gate |
+| --- | --- |
+| [![DNSSEC audit](docs/screenshots/audit.png)](docs/screenshots/audit.png) | [![Login](docs/screenshots/login.png)](docs/screenshots/login.png) |
+
+| Complete production example | Learn |
+| --- | --- |
+| [![Complete example](docs/screenshots/complete.png)](docs/screenshots/complete.png) | [![Learning](docs/screenshots/learn.png)](docs/screenshots/learn.png) |
+
+| Home — light theme |
+| --- |
+| [![Home in light theme](docs/screenshots/home-light.png)](docs/screenshots/home-light.png) |
+
+| Import/upload password | |
+| --- | --- |
+| [![Import password](docs/screenshots/import-password.png)](docs/screenshots/import-password.png) | |
+
+All screenshots use the included anonymised examples and the real UI. The live screenshots show public `example.com` answers from Cloudflare and Google.
 
 ---
 
@@ -166,44 +208,6 @@ applied before first paint, so there is no theme flash.
 9. Save snapshots from the Workbench; review, compare and restore them in **History**.
 
 Everything except the explicit DoH queries runs locally in the browser.
-
----
-
-## Screenshots
-
-| Home (dark, 1.1.3 capture) | Workbench |
-| --- | --- |
-| [![Home](docs/screenshots/home.png)](docs/screenshots/home.png) | [![Workbench](docs/screenshots/workbench.png)](docs/screenshots/workbench.png) |
-
-The dark home capture shows the 1.1.3 build badge; `home-light.png` below shows
-1.1.4. The layout is otherwise current. Regenerate the dark capture when a
-browser is available.
-
-| Analyze | Zones |
-| --- | --- |
-| [![Analysis](docs/screenshots/analyze.png)](docs/screenshots/analyze.png) | [![Zones](docs/screenshots/zones.png)](docs/screenshots/zones.png) |
-
-| Live DNS | DNSSEC chain |
-| --- | --- |
-| [![Live DNS](docs/screenshots/live.png)](docs/screenshots/live.png) | [![DNSSEC chain](docs/screenshots/dnssec.png)](docs/screenshots/dnssec.png) |
-
-| DNSSEC audit (NSEC3PARAM + RRSIG) | Password gate |
-| --- | --- |
-| [![DNSSEC audit](docs/screenshots/audit.png)](docs/screenshots/audit.png) | [![Login](docs/screenshots/login.png)](docs/screenshots/login.png) |
-
-| Complete production example | Learn |
-| --- | --- |
-| [![Complete example](docs/screenshots/complete.png)](docs/screenshots/complete.png) | [![Learning](docs/screenshots/learn.png)](docs/screenshots/learn.png) |
-
-| Home — light theme |
-| --- |
-| [![Home in light theme](docs/screenshots/home-light.png)](docs/screenshots/home-light.png) |
-
-| Import/upload password | |
-| --- | --- |
-| [![Import password](docs/screenshots/import-password.png)](docs/screenshots/import-password.png) | |
-
-All screenshots use the included anonymised examples and the real UI. The live screenshots show public `example.com` answers from Cloudflare and Google.
 
 ---
 

@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96" role="img" aria-labelledby="title">
+  <title id="title">BIND Workbench</title>
+  <defs>
+    <linearGradient id="bg" x1="8" y1="4" x2="88" y2="92" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#14301f"/><stop offset="1" stop-color="#4d7c0f"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="24" cy="18" r="76" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#fff" stop-opacity=".30"/><stop offset="1" stop-color="#fff" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="96" height="96" rx="24" fill="url(#bg)"/>
+  <rect width="96" height="96" rx="24" fill="url(#glow)"/>
+  <path d="M-8 86 84-6" stroke="#bef264" stroke-opacity=".12" stroke-width="20"/>
+  <path d="M4 100 96 8" stroke="#fff" stroke-opacity=".05" stroke-width="8"/>
+  <circle cx="48" cy="48" r="33" fill="#fff" fill-opacity=".055"/>
+  <circle cx="48" cy="48" r="39" fill="none" stroke="#bef264" stroke-opacity=".22" stroke-width="1.2"/>
+  <g transform="translate(12.8 13.6) scale(3)" fill="none" stroke="#020617" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" color="#020617" opacity=".24"><circle cx="12" cy="4" r="2"/>
+      <circle cx="5" cy="19" r="2"/>
+      <circle cx="12" cy="19" r="2"/>
+      <circle cx="19" cy="19" r="2"/>
+      <path d="M12 6v4M5 10h14M5 10v7M12 10v7M19 10v7"/></g>
+  <g transform="translate(12 12) scale(3)" fill="none" stroke="#fff" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" color="#fff"><circle cx="12" cy="4" r="2"/>
+      <circle cx="5" cy="19" r="2"/>
+      <circle cx="12" cy="19" r="2"/>
+      <circle cx="19" cy="19" r="2"/>
+      <path d="M12 6v4M5 10h14M5 10v7M12 10v7M19 10v7"/></g>
+  <rect x="1" y="1" width="94" height="94" rx="23" fill="none" stroke="#fff" stroke-opacity=".14"/>
+</svg>
