@@ -236,7 +236,7 @@ def compose_for_check() -> str:
 def check_docker() -> None:
     dockerfile = read(ROOT / "Dockerfile")
     compose = read(ROOT / "compose.yaml")
-    for term in ["USER 10001:10001", "HEALTHCHECK", "python:3.12-alpine", "COPY --chown=app:app public"]:
+    for term in ["USER 10001:10001", "HEALTHCHECK", "python:3.12-slim", "COPY --chown=app:app public"]:
         if term not in dockerfile:
             fail(f"Dockerfile is missing {term!r}")
     if "ADD http" in dockerfile:
