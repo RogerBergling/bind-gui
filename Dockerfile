@@ -2,7 +2,7 @@
 
 # BIND Workbench is a static single-page application. The image has no API,
 # database or write path and runs as an unprivileged user.
-FROM python:3.12-alpine@sha256:e064671ca452259bab50e8e2c7bd896e39e9a343bb06ca25234adf6fe18d0fc7
+FROM python:3.12-slim@sha256:df5f432ededef71dda688441d1e57f631b2427541ac6cce5cf65da41745d3f76
 
 ARG APP_VERSION=dev
 ARG IMAGE_TAG=local
@@ -25,8 +25,12 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
-RUN addgroup -S -g 10001 app \
-    && adduser -S -D -H -u 10001 -G app app
+RUN apt-get update \
+    && DEBIAN_FRONTEND=noninteractive apt-get upgrade -y \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN groupadd --system --gid 10001 app \
+    && useradd --system --uid 10001 --gid app --home-dir /app --no-create-home --shell /usr/sbin/nologin app
 
 COPY --chown=app:app start.py ./start.py
 COPY --chown=app:app public ./public
